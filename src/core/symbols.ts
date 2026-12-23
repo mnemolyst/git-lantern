@@ -1,0 +1,77 @@
+import { Language as Grammar, Parser, type Node } from "web-tree-sitter";
+import { type Language } from "../languages/index.ts";
+import type { Sym } from "./types.ts";
+
+const ready = new Map<string, Promise<Parser>>();
+let init: Promise<void> | undefined;
+
+function parserFor(lang: Language): Promise<Parser> {
+  let p = ready.get(lang.id);
+  if (!p) {
+    p = (async () => {
+      await (init ??= Parser.init());
+      const parser = new Parser();
+      parser.setLanguage(await Grammar.load(Bun.fileURLToPath(import.meta.resolve(lang.wasm))));
+      return parser;
+    })();
+    ready.set(lang.id, p);
+  }
+  return p;
+}
+
+export const symbolKey = (blob: string, lang: Language) => `${blob}:${lang.id}:${lang.version}`;
+
+/** Find the functions and classes in a source file. */
+export async function parseSymbols(text: string, lang: Language): Promise<Sym[]> {
+  const parser = await parserFor(lang);
+  const tree = parser.parse(text);
+  if (!tree) return [];
+  const functions = new Set(lang.functions), classes = new Set(lang.classes), branches = new Set(lang.branches);
+  const out: Sym[] = [];
+  const seen = new Map<string, number>();
+  const cursor = tree.walk();
+  // Iterative: generated code can nest deeper than the call stack.
+  const open: { depth: number; sym: Sym }[] = [];
+  let depth = 0;
+  const visit = () => {
+    while (open.length && open[open.length - 1].depth >= depth) open.pop();
+    const type = cursor.nodeType;
+    const isFn = functions.has(type);
+    if (isFn || classes.has(type)) {
+      const node = cursor.currentNode;
+      const short = lang.name(node);
+      if (short) {
+        const base = [...open.filter((o) => o.sym.kind === "class").slice(-1).map((o) => o.sym.name), short].join("::");
+        const n = (seen.get(base) ?? 0) + 1;
+        seen.set(base, n);
+        const sym: Sym = {
+          name: n > 1 ? `${base}#${n}` : base, kind: isFn ? "function" : "class",
+          start: node.startPosition.row, end: node.endPosition.row + 1, complexity: 1, branches: 0, params: isFn ? countParams(node) : 0,
+        };
+        out.push(sym);
+        open.push({ depth, sym });
+      }
+    } else if (branches.has(type)) {
+      for (const o of open) { o.sym.branches++; o.sym.complexity++; }
+    } else if (type === "&&" || type === "||") {
+      for (const o of open) o.sym.complexity++;
+    }
+  };
+  walk: while (true) {
+    visit();
+    if (cursor.gotoFirstChild()) { depth++; continue; }
+    while (!cursor.gotoNextSibling()) {
+      if (!cursor.gotoParent()) break walk;
+      depth--;
+    }
+  }
+  cursor.delete();
+  tree.delete();
+  return out;
+}
+
+function countParams(n: Node): number {
+  let d: Node | null = n;
+  while (d && !d.childForFieldName("parameters")) d = d.childForFieldName("declarator");
+  return d?.childForFieldName("parameters")?.namedChildren.filter((c) => c && c.type !== "comment").length ?? 0;
+}

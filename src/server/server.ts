@@ -1,0 +1,88 @@
+import { SymbolCache, loadModel } from "../core/cache.ts";
+import { loadRegistry } from "../core/registry.ts";
+import { Ctx, Repo, suggestFilter } from "../core/repo.ts";
+import index from "../web/index.html";
+
+const LOCAL = new Set(["localhost", "127.0.0.1", "[::1]"]);
+
+export async function serve(root: string, head: string, port: number, log: (s: string) => void = () => {}) {
+  const registry = await loadRegistry();
+  let repo: Repo | null = null;
+  let status: { phase: string; done: number; error?: string } = { phase: "Reading history", done: 0 };
+
+  const load = async () => {
+    const model = await loadModel(root, head, (d, t) => { status = { phase: "Reading history", done: t ? d / t : 0 }; });
+    repo = new Repo(model, new SymbolCache());
+    log(`${model.commits.length} commits, ${model.files.length} files, ${model.authors.length} ${model.authors.length === 1 ? "author" : "authors"}`);
+    if (model.shallow) log("This is a shallow clone, so history is cut off. `git fetch --unshallow` gets the rest.");
+    status = { phase: "Reading functions and classes", done: 0 };
+    await repo.parseAll((d, t) => { status = { phase: "Reading functions and classes", done: d / t }; });
+    status = { phase: "", done: 1 };
+  };
+  load().catch((e) => { status = { phase: "", done: 0, error: String(e.message ?? e) }; log(`Failed: ${e.stack ?? e}`); });
+
+  const json = (x: unknown, code = 200) => Response.json(x as any, { status: code, headers: { "Cache-Control": "no-store" } });
+  const guard = (h: (req: Request, repo: Repo) => unknown) => async (req: Request) => {
+    // The page can read a private codebase: refuse other sites and DNS rebinding.
+    const url = new URL(req.url), origin = req.headers.get("origin");
+    const host = (req.headers.get("host") ?? "").replace(/:\d+$/, "");
+    if (!LOCAL.has(host) || (origin && origin !== `http://${req.headers.get("host")}`)) return json({ error: "Only available from this computer" }, 403);
+    if (req.method === "POST" && !req.headers.get("content-type")?.startsWith("application/json")) return json({ error: "Expected JSON" }, 415);
+    if (!repo) return json({ error: status.error ?? "Still loading" }, 503);
+    try { return json(await h(req, repo)); }
+    catch (e) { log(`${url.pathname}: ${(e as Error).stack}`); return json({ error: (e as Error).message }, 500); }
+  };
+  const ctxOf = (r: Repo, b: any) => new Ctx(r, b.window, b.scope, b.granularity, b.filter);
+
+  return Bun.serve({
+    port, hostname: "127.0.0.1", idleTimeout: 60,
+    development: process.env.GIT_LANTERN_DEV ? { hmr: true } : false,
+    routes: {
+      "/": index,
+      "/api/status": () => json({ ...status, ready: !!repo, symbols: !!repo?.symbolsReady }),
+      "/api/repo": guard((_req, r) => ({
+        name: r.model.name, id: Bun.hash(r.model.root).toString(36), shallow: r.model.shallow, filter: suggestFilter(r),
+        commits: r.model.commits.map((c) => ({ id: c.id, time: c.time, author: c.author, subject: c.subject })),
+        authors: r.model.authors.map((a) => a.name),
+        metrics: [...registry.metrics.values()].map(({ compute, categories, ...m }) => m),
+        lenses: [...registry.lenses.values()].map(({ compute, ...l }) => l),
+      })),
+      "/api/activity": { POST: guard(async (req, r) => {
+        const ctx = ctxOf(r, await req.json());
+        return { scope: ctx.scope, edits: ctx.scopeEdits().map((e) => [e.time, e.added, e.deleted, e.commit]) };
+      }) },
+      "/api/search": { POST: guard(async (req, r) => {
+        const b: any = await req.json();
+        const q = String(b.q).toLowerCase().trim();
+        const pos = r.posAt(b.window.to);
+        const hits: { id: string; kind: string; name: string; where: string; score: number }[] = [];
+        const dirs = new Set<string>();
+        const add = (id: string, kind: string, name: string, where: string) => {
+          const n = name.toLowerCase(), at = n.indexOf(q);
+          if (at >= 0) hits.push({ id, kind, name, where, score: (n === q ? 0 : at === 0 ? 1 : 2) + n.length / 1000 });
+        };
+        for (const { fid, state } of r.snapshot(pos)) {
+          const parts = state.path.split("/"), name = parts.pop()!;
+          for (let i = 1; i <= parts.length; i++) dirs.add(parts.slice(0, i).join("/"));
+          add(`f${fid}`, "file", name, parts.join("/"));
+          for (const s of r.symbols(state)) add(`f${fid}:${s.name}`, s.kind, s.name, state.path);
+        }
+        for (const d of dirs) add(`d:${d}`, "dir", d, "");
+        return hits.sort((a, b) => a.score - b.score).slice(0, 40);
+      }) },
+      "/api/lens/:id": { POST: guard(async (req, r) => {
+        const id = decodeURIComponent(new URL(req.url).pathname.split("/").pop()!);
+        const lens = registry.lenses.get(id);
+        if (!lens) throw new Error(`No lens called "${id}"`);
+        const b: any = await req.json();
+        const defaults = Object.fromEntries(Object.entries(lens.settings ?? {}).map(([k, v]) => [k, v.default]));
+        const settings = { ...defaults, ...b.settings };
+        const usesSymbols = lens.needsSymbols || (b.granularity !== "file" && /:/.test(b.scope ?? "")) || ["function", "class"].includes(b.granularity)
+          || Object.entries(lens.settings ?? {}).some(([k, v]) => v.type === "metric" && registry.metrics.get(settings[k])?.needsSymbols);
+        const data = await lens.compute(ctxOf(r, { ...b, scope: lens.wholeRepo ? "repo" : b.scope }), settings, registry.reader);
+        return { ...data, partial: usesSymbols && !r.symbolsReady };
+      }) },
+    },
+    fetch: () => json({ error: "Not found" }, 404),
+  });
+}

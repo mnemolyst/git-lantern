@@ -1,0 +1,299 @@
+import { extension, languageOf } from "../languages/index.ts";
+import { SymbolCache } from "./cache.ts";
+import { git, readBlobs } from "./git.ts";
+import { parseSymbols, symbolKey } from "./symbols.ts";
+import type { FileState, Model, Sym } from "./types.ts";
+
+export interface Window { from: number; to: number }
+export type Granularity = "auto" | "file" | "function" | "class";
+export type ScopeKind = "repo" | "dir" | "file" | "class" | "function";
+
+/** Something a lens can measure: a file, class or function as it stood at one moment. */
+export interface Node {
+  id: string;
+  kind: "file" | "class" | "function";
+  name: string;
+  /** Full display path, e.g. `src/a.cpp › Foo::bar`. */
+  label: string;
+  /** Where it sits: folders, then the file for a symbol. */
+  path: string[];
+  fid: number;
+  state: FileState;
+  sym?: Sym;
+}
+
+/** One change to a node. */
+export interface NodeEdit { commit: number; time: number; author: number; added: number; deleted: number }
+export interface SymStep { pos: number; lines: number; branches: number; complexity: number; added: number; deleted: number }
+
+const MAX_PARSE_BYTES = 1_000_000;
+
+/** Answers questions about a Model. All lenses go through this. */
+export class Repo {
+  symbolsReady = false;
+  symbolProgress = 0;
+  private syms = new Map<string, Sym[]>();
+  private history = new Map<number, Map<string, SymStep[]>>();
+  private snaps = new Map<number, { fid: number; state: FileState }[]>();
+  /** Authors by commits over all of history. Fixed, so a color always means the same person. */
+  authorRank: number[];
+
+  constructor(readonly model: Model, private cache?: SymbolCache) {
+    const n = model.authors.map(() => 0);
+    for (const c of model.commits) if (!c.merge) n[c.author]++;
+    this.authorRank = n.map((_, i) => i).sort((a, b) => n[b] - n[a]);
+  }
+
+  /** The last mainline position at or before a time; -1 if the repo didn't exist yet. */
+  posAt(time: number): number {
+    const t = this.model.posTime;
+    let lo = 0, hi = t.length;
+    while (lo < hi) { const mid = (lo + hi) >> 1; if (t[mid] <= time) lo = mid + 1; else hi = mid; }
+    return lo - 1;
+  }
+
+  stateAt(fid: number, pos: number): FileState | null {
+    const s = this.model.files[fid]?.states ?? [];
+    let lo = 0, hi = s.length;
+    while (lo < hi) { const mid = (lo + hi) >> 1; if (s[mid].pos <= pos) lo = mid + 1; else hi = mid; }
+    const st = s[lo - 1];
+    return st?.blob ? st : null;
+  }
+
+  snapshot(pos: number) {
+    let snap = this.snaps.get(pos);
+    if (!snap) {
+      snap = [];
+      for (const f of this.model.files) { const state = this.stateAt(f.id, pos); if (state) snap.push({ fid: f.id, state }); }
+      if (this.snaps.size > 40) this.snaps.delete(this.snaps.keys().next().value!);
+      this.snaps.set(pos, snap);
+    }
+    return snap;
+  }
+
+  symbols(state: FileState): Sym[] { return this.syms.get(state.blob) ?? []; }
+
+  /** Parse every version of every file we have a grammar for. Safe to call once, in the background. */
+  async parseAll(progress: (done: number, total: number) => void = () => {}) {
+    const todo = new Map<string, string>(); // blob -> path
+    for (const f of this.model.files) for (const s of f.states)
+      if (s.blob && s.size <= MAX_PARSE_BYTES && languageOf(s.path)) todo.set(s.blob, s.path);
+    const missing: string[] = [];
+    for (const [blob, path] of todo) {
+      const hit = this.cache?.get(symbolKey(blob, languageOf(path)!));
+      if (hit) this.syms.set(blob, hit); else missing.push(blob);
+    }
+    let done = todo.size - missing.length;
+    let batch: [string, Sym[]][] = [];
+    const flush = () => { this.cache?.putAll(batch); batch = []; };
+    await readBlobs(this.model.root, missing, async (blob, text) => {
+      const lang = languageOf(todo.get(blob)!)!;
+      const syms = await parseSymbols(text, lang);
+      this.syms.set(blob, syms);
+      batch.push([symbolKey(blob, lang), syms]);
+      if (++done % 50 === 0) { this.symbolProgress = done / todo.size; progress(done, todo.size); flush(); await Bun.sleep(0); }
+    });
+    flush();
+    this.symbolProgress = 1;
+    this.symbolsReady = true;
+    this.history.clear();
+  }
+
+  /**
+   * How each symbol in a file changed, by name. A line counts as added when the
+   * commit that wrote it landed at that step, so this needs no extra diffing.
+   */
+  symbolHistory(fid: number): Map<string, SymStep[]> {
+    let h = this.history.get(fid);
+    if (h) return h;
+    h = new Map();
+    const { commits } = this.model;
+    for (const st of this.model.files[fid].states) {
+      for (const sym of this.symbols(st)) {
+        const steps = h.get(sym.name) ?? [];
+        const prev = steps[steps.length - 1];
+        const lines = sym.end - sym.start;
+        let added = 0;
+        eachRun(st.runs, sym.start, sym.end, (c, n) => { if (commits[c].landed === st.pos) added += n; });
+        if (!prev) added = lines;
+        const deleted = prev ? Math.max(0, prev.lines + added - lines) : 0;
+        if (!prev || added || deleted || prev.branches !== sym.branches)
+          steps.push({ pos: st.pos, lines, branches: sym.branches, complexity: sym.complexity, added, deleted });
+        h.set(sym.name, steps);
+      }
+    }
+    if (this.symbolsReady) this.history.set(fid, h);
+    return h;
+  }
+
+  source(state: FileState) { return git(this.model.root, ["cat-file", "blob", state.blob]); }
+}
+
+export function eachRun(runs: number[], start: number, end: number, f: (commit: number, count: number) => void) {
+  for (let i = 0, at = 0; i < runs.length && at < end; i += 2) {
+    const next = at + runs[i + 1];
+    const n = Math.min(next, end) - Math.max(at, start);
+    if (n > 0) f(runs[i], n);
+    at = next;
+  }
+}
+
+/** `src/** !*.obj vendor` : globs include, `!` excludes, plain words match anywhere in the path. */
+export function pathFilter(text: string): (path: string) => boolean {
+  const terms = text.trim().split(/\s+/).filter(Boolean).map((t) => {
+    const not = t.startsWith("!");
+    const pat = not ? t.slice(1) : t;
+    const glob = /[*?[{]/.test(pat) ? new Bun.Glob(pat.includes("/") ? pat : `**/${pat}`) : null;
+    return { not, test: (p: string) => (glob ? glob.match(p) : p.toLowerCase().includes(pat.toLowerCase())) };
+  });
+  const yes = terms.filter((t) => !t.not), no = terms.filter((t) => t.not);
+  return (p) => (!yes.length || yes.some((t) => t.test(p))) && !no.some((t) => t.test(p));
+}
+
+const DATA = new Set("obj mtl stl ply csv tsv json jsonl geojson xml svg lock ipynb map txt log sql yaml yml snap po pbxproj".split(" "));
+
+/** Data files that would drown out the code, as filter text the user can see and edit. */
+export function suggestFilter(repo: Repo): string {
+  const by = new Map<string, number>();
+  let total = 0;
+  for (const { state } of repo.snapshot(repo.model.mainline.length - 1)) {
+    const ext = extension(state.path);
+    by.set(ext, (by.get(ext) ?? 0) + state.lines);
+    total += state.lines;
+  }
+  return [...by].filter(([e, n]) => DATA.has(e) && n > total * 0.02).sort((a, b) => b[1] - a[1]).map(([e]) => `!*.${e}`).join(" ");
+}
+
+/** The "master code object". Ids: `repo`, `d:src/core`, `f12`, `f12:Foo::bar`. */
+export interface Scope { kind: ScopeKind; id: string; label: string; dir?: string; fid?: number; sym?: string }
+
+export function parseScope(repo: Repo, id: string, pos: number): Scope {
+  if (id.startsWith("d:")) return { kind: "dir", id, label: id.slice(2), dir: id.slice(2) + "/" };
+  const m = /^f(\d+)(?::([\s\S]+))?$/.exec(id);
+  const f = m && repo.model.files[+m[1]];
+  if (!f || !f.states.length) return { kind: "repo", id: "repo", label: repo.model.name };
+  const path = (repo.stateAt(f.id, pos) ?? f.states[0]).path;
+  if (!m[2]) return { kind: "file", id, label: path, fid: f.id };
+  let kind: ScopeKind = "function";
+  for (const s of f.states) for (const y of repo.symbols(s)) if (y.name === m[2]) kind = y.kind;
+  return { kind, id, label: `${path} › ${m[2]}`, fid: f.id, sym: m[2] };
+}
+
+/** What a lens or metric is asked to look at. */
+export class Ctx {
+  readonly pos: number;
+  /** The mainline position just before the window opens; -1 if nothing existed. */
+  readonly before: number;
+  readonly scope: Scope;
+  private match: (p: string) => boolean;
+  private editMemo = new Map<string, NodeEdit[]>();
+
+  constructor(readonly repo: Repo, readonly window: Window, scopeId = "repo", readonly granularity: Granularity = "auto", readonly filter = "") {
+    this.pos = repo.posAt(window.to);
+    this.before = repo.posAt(window.from - 1);
+    this.scope = parseScope(repo, scopeId, this.pos);
+    this.match = pathFilter(filter);
+  }
+
+  get model() { return this.repo.model; }
+
+  /** The same question asked of a different stretch of time. */
+  at(window: Window) { return new Ctx(this.repo, window, this.scope.id, this.granularity, this.filter); }
+
+  /** The same question at another level of detail. */
+  by(granularity: Granularity) { return new Ctx(this.repo, this.window, this.scope.id, granularity, this.filter); }
+
+  /**
+   * Files or symbols in scope. "auto" shows files, or the functions inside a
+   * focused file. One function on its own compares with nothing, so focusing
+   * one gives its neighbours in the file (the browser highlights it).
+   */
+  nodes(pos = this.pos): Node[] {
+    const { scope } = this;
+    const files = scope.fid !== undefined
+      ? [this.repo.stateAt(scope.fid, pos)].filter((s) => s !== null).map((state) => ({ fid: scope.fid!, state }))
+      : this.repo.snapshot(pos).filter(({ state }) => (!scope.dir || state.path.startsWith(scope.dir)) && this.match(state.path));
+    const want = this.granularity === "auto" ? (scope.fid === undefined ? "file" : "function") : this.granularity;
+    if (want === "file" && !scope.sym) return files.map(({ fid, state }) => fileNode(fid, state));
+    const out: Node[] = [];
+    for (const { fid, state } of files) {
+      const syms = this.repo.symbols(state);
+      const owner = scope.sym ? syms.find((s) => s.name === scope.sym) : undefined;
+      if (scope.sym && !owner) continue;
+      const inside = syms.filter((s) => s.kind === want && (!owner || (s.start >= owner.start && s.end <= owner.end) || s.name.startsWith(owner.name + "::")));
+      const alone = owner && !inside.some((s) => s !== owner);
+      for (const s of alone ? syms.filter((s) => s.kind === owner.kind) : inside) out.push(symNode(fid, state, s));
+    }
+    // Files we can't parse still deserve to be shown when they are the focus.
+    if (!out.length && scope.kind === "file" && files.length && this.granularity === "auto") return files.map(({ fid, state }) => fileNode(fid, state));
+    return out;
+  }
+
+  /** The whole scope as line owners, without double-counting nested symbols. */
+  eachLine(pos: number, f: (commit: number, count: number) => void) {
+    const { scope } = this;
+    if (scope.fid === undefined) {
+      for (const { state } of this.repo.snapshot(pos))
+        if ((!scope.dir || state.path.startsWith(scope.dir)) && this.match(state.path)) eachRun(state.runs, 0, state.lines, f);
+      return;
+    }
+    const state = this.repo.stateAt(scope.fid, pos);
+    if (!state) return;
+    const sym = scope.sym ? this.repo.symbols(state).find((s) => s.name === scope.sym) : undefined;
+    if (scope.sym && !sym) return;
+    eachRun(state.runs, sym?.start ?? 0, sym?.end ?? state.lines, f);
+  }
+
+  /** Who wrote each line of a node. */
+  owners(n: Node, f: (commit: number, count: number) => void) {
+    eachRun(n.state.runs, n.sym?.start ?? 0, n.sym?.end ?? n.state.lines, f);
+  }
+
+  /** Every change to a node, ever. Files count each commit; symbols count each mainline step. */
+  allEdits(n: { id: string; fid: number; sym?: { name: string } }): NodeEdit[] {
+    let e = this.editMemo.get(n.id);
+    if (e) return e;
+    const { commits, mainline } = this.model;
+    e = n.sym
+      ? (this.repo.symbolHistory(n.fid).get(n.sym.name) ?? []).filter((s) => s.added || s.deleted).map((s) => {
+          const c = commits[mainline[s.pos]];
+          return { commit: c.id, time: c.time, author: c.author, added: s.added, deleted: s.deleted };
+        })
+      : this.model.files[n.fid].edits.map((x) => ({ ...x, time: commits[x.commit].time, author: commits[x.commit].author }));
+    this.editMemo.set(n.id, e);
+    return e;
+  }
+
+  /** Changes to a node inside the time window. */
+  edits(n: Parameters<Ctx["allEdits"]>[0]): NodeEdit[] {
+    return this.allEdits(n).filter((e) => e.time >= this.window.from && e.time <= this.window.to);
+  }
+
+  /** Changes to the scope as a whole, per commit, over all of history. */
+  scopeEdits(): NodeEdit[] {
+    const { scope, model } = this;
+    if (scope.sym) return this.allEdits({ id: scope.id, fid: scope.fid!, sym: { name: scope.sym } });
+    const sum = new Map<number, NodeEdit>();
+    for (const f of scope.fid !== undefined ? [model.files[scope.fid]] : model.files) {
+      if (scope.fid === undefined) {
+        const last = f.states.findLast((s) => s.blob) ?? f.states[0];
+        if (!last || (scope.dir && !last.path.startsWith(scope.dir)) || !this.match(last.path)) continue;
+      }
+      for (const e of f.edits) {
+        const c = model.commits[e.commit];
+        const s = sum.get(e.commit) ?? { commit: c.id, time: c.time, author: c.author, added: 0, deleted: 0 };
+        s.added += e.added; s.deleted += e.deleted;
+        sum.set(e.commit, s);
+      }
+    }
+    return [...sum.values()].sort((a, b) => a.time - b.time);
+  }
+}
+
+function fileNode(fid: number, state: FileState): Node {
+  const path = state.path.split("/");
+  return { id: `f${fid}`, kind: "file", name: path.pop()!, label: state.path, path, fid, state };
+}
+function symNode(fid: number, state: FileState, sym: Sym): Node {
+  return { id: `f${fid}:${sym.name}`, kind: sym.kind, name: sym.name, label: `${state.path} › ${sym.name}`, path: state.path.split("/"), fid, state, sym };
+}

@@ -1,0 +1,65 @@
+/** The two things you can add to git-lantern: metrics and lenses. See docs/adding-a-lens.md. */
+import type { Ctx, Node } from "./repo.ts";
+export type { Ctx, Node, NodeEdit } from "./repo.ts";
+export { eachRun } from "./repo.ts";
+
+type Value = number | string | null;
+
+/** One number (or category) per file or function. Usable for size, color, height and axes in every lens. */
+export interface Metric {
+  id: string;
+  name: string;
+  description: string;
+  /** `state`: true at the end of the window. `activity`: adds up over the window. */
+  kind: "state" | "activity";
+  type: "number" | "category" | "time";
+  unit?: string;
+  /** Needs parsed functions and classes. */
+  needsSymbols?: boolean;
+  compute(node: Node, ctx: Ctx): Value;
+  /** For categories: a fixed order, so each keeps its color. */
+  categories?(ctx: Ctx): string[];
+}
+export const defineMetric = (m: Metric) => m;
+
+export type Setting =
+  | { type: "metric"; label: string; default: string; numeric?: boolean; optional?: boolean }
+  | { type: "select"; label: string; default: string; options: Record<string, string> }
+  | { type: "number"; label: string; default: number; min?: number; max?: number; step?: number }
+  | { type: "bool"; label: string; default: boolean };
+type Settings = Record<string, any>;
+
+export interface Lens {
+  id: string;
+  name: string;
+  /** The question this lens answers, in plain words. Shown in the gallery. */
+  question: string;
+  category: "Shape" | "People" | "Time" | "Risk" | "Relations" | "Code";
+  /** Decides which renderers draw it. Tree, series, points and graph each have 2D and 3D. */
+  shape: Shape["shape"];
+  /** Ignore the focus and always look at the whole repository. */
+  wholeRepo?: boolean;
+  needsSymbols?: boolean;
+  settings?: Record<string, Setting>;
+  /** Ready-made variations, listed alongside the lens. */
+  presets?: { name: string; question: string; settings: Settings }[];
+  compute(ctx: Ctx, settings: Settings, metrics: MetricReader): Shape | Promise<Shape>;
+}
+export const defineLens = (l: Lens) => l;
+
+export interface MetricReader {
+  get(id: string): Metric;
+  /** Values for these nodes. `change` compares with the start of the window (or the window before it). */
+  read(id: string, nodes: Node[], ctx: Ctx, change?: boolean): Value[];
+}
+
+export interface Axis { label: string; type: Metric["type"]; unit?: string; change?: boolean; categories?: string[] }
+export interface Item { id: string; name: string; label: string; path: string[] }
+export type Shape = { note?: string } & (
+  | { shape: "tree"; items: (Item & { size: number; color: Value; height: number | null })[]; layout: string; size: Axis; color: Axis; height: Axis }
+  | { shape: "series"; x: number[]; keys: string[]; values: number[][]; unit: string; ordered?: boolean }
+  | { shape: "points"; items: (Item & { x: number; y: number; z: number; size: number })[]; x: Axis; y: Axis; z: Axis; size: Axis; log: boolean }
+  | { shape: "graph"; nodes: (Item & { size: number; group: string })[]; links: { source: string; target: string; weight: number; label: string }[] }
+  | { shape: "table"; columns: { key: string; label: string; type: "text" | "number" | "time" | "spark" }[]; rows: Record<string, any>[] }
+  | { shape: "code"; by: string; title: string; start: number; lines: string[]; owners: number[]; commits: Record<number, { sha: string; author: string; time: number; subject: string }>; authors: string[] }
+);

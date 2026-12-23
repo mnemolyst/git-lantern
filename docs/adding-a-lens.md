@@ -1,0 +1,73 @@
+# Adding a lens or metric
+
+Put a file in `src/lenses/` or `src/metrics/`. It's picked up at the next start; there's no list to update. Files starting with `_` are ignored, so use that for shared helpers.
+
+To keep one to yourself, put it in `~/.config/git-lantern/lenses/` or `.../metrics/` and export a plain object, without `defineLens` or its import. git-lantern never loads code from the repository being examined.
+
+## A metric
+
+One value per file or function. It can then be used for size, color, height and axes in every lens that takes a metric.
+
+```ts
+import { defineMetric } from "../core/api.ts";
+
+export default defineMetric({
+  id: "weekend",
+  name: "Weekend commits",
+  description: "Commits made on a Saturday or Sunday.",
+  kind: "activity", // adds up over the window. Use "state" for what's true at its end
+  type: "number",   // or "category", "time"
+  compute: (node, ctx) => ctx.edits(node).filter((e) => [0, 6].includes(new Date(e.time).getDay())).length,
+});
+```
+
+`kind` also decides what "change" means: `state` compares the window's end with its start, `activity` compares the window with the one before it.
+
+## A lens
+
+Answers one question by returning a shape:
+
+| Shape | Good for | 2D | 3D |
+|---|---|---|---|
+| `tree` | how things nest, and their size | treemap, bubbles | city |
+| `series` | change over time | stacked area | ridges |
+| `points` | comparing metrics | scatter | scatter |
+| `graph` | what's linked to what | network | network |
+| `table` | ranked lists | table | |
+| `code` | reading | source | |
+
+```ts
+import { defineLens } from "../core/api.ts";
+
+export default defineLens({
+  id: "quiet",
+  name: "Quiet corners",
+  question: "What has nobody touched in this window?",
+  category: "Risk",
+  shape: "table",
+  settings: { min: { type: "number", label: "At least this many lines", default: 100 } },
+  compute(ctx, settings) {
+    const rows = ctx.nodes()
+      .filter((n) => n.state.lines >= settings.min && !ctx.edits(n).length)
+      .map((n) => ({ id: n.id, name: n.label, lines: n.state.lines }));
+    return { shape: "table", rows, columns: [{ key: "name", label: "File", type: "text" }, { key: "lines", label: "Lines", type: "number" }] };
+  },
+});
+```
+
+`settings` becomes the right-click form. `presets` adds ready-made variations to the gallery. Give rows and items the node's `id` and they join in highlighting, focusing and menus.
+
+## What `ctx` offers
+
+- `ctx.nodes()`: files or functions in the focus, at the window's end
+- `ctx.edits(node)`: changes inside the window; `ctx.allEdits(node)`: all of them
+- `ctx.owners(node, f)`: which commit wrote each run of lines
+- `ctx.eachLine(pos, f)`: the same for the whole focus, at any point in history
+- `ctx.repo.symbols(state)`: functions and classes in a version of a file
+- `ctx.model`: commits, authors, everything else
+
+`tests/lenses.test.ts` runs every lens against every kind of focus and window, so yours is covered as soon as it exists. Run `bun run test` and `bun run check`.
+
+## A language
+
+Add its tree-sitter grammar with `bun add`, then describe its node types in `src/languages/index.ts`.

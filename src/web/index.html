@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>git-lantern</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="./style.css">
+</head>
+<body>
+<header id="top">
+  <strong id="repo"></strong>
+  <nav id="crumbs" aria-label="Focus"></nav>
+  <input id="filter" type="search" spellcheck="false" placeholder="Filter paths: src !*.obj" aria-label="Filter paths" title="Words match anywhere in a path. Globs work. Start with ! to leave something out.">
+  <button id="add">Add lens</button>
+  <button id="find">Find <kbd>Ctrl K</kbd></button>
+  <button id="theme" aria-label="Switch between light and dark" title="Switch between light and dark">◐</button>
+</header>
+<main id="dock"></main>
+<section id="timeline" aria-label="Timeline"></section>
+<div id="loading" role="status"></div>
+<div id="tip" role="tooltip" hidden></div>
+<script type="module" src="./main.ts"></script>
+</body>
+</html>
