@@ -4,7 +4,7 @@ import { askSettings, gather, run, summary } from "./_ask.ts";
 export default defineLens({
   id: "ask",
   name: "Ask about each commit",
-  question: "Put any question to a local model, commit by commit.",
+  question: "Put any question to a model, commit by commit.",
   category: "Ask",
   shape: "table",
   settings: {

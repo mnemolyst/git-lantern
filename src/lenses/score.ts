@@ -6,7 +6,7 @@ const { kind: _, choices: __, ...settings } = askSettings("How risky is this cha
 export default defineLens({
   id: "score",
   name: "Score commits over time",
-  question: "Have a local model score each commit, and watch the scores move.",
+  question: "Have a model score each commit, and watch the scores move.",
   category: "Ask",
   shape: "points",
   settings,

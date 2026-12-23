@@ -113,11 +113,12 @@ export class LensPanel implements IContentRenderer {
     const job = this.data?.job;
     this.job.hidden = !job?.label;
     if (!job) return;
-    const act = async (on: boolean) => {
-      try { await post(`/api/run/${this.params.lens}`, { ...this.request(), on }); } catch (e) { this.job.textContent = (e as Error).message; return; }
+    const send = async (path: string, body: object) => {
+      try { await post(path, body); } catch (e) { this.job.textContent = (e as Error).message; return; }
       this.refresh(150);
     };
-    this.job.replaceChildren(h("span", {}, job.label), job.running ? h("button", { onclick: () => act(false) }, "Stop") : job.canRun ? h("button", { onclick: () => act(true) }, "Run") : "");
+    const act = (on: boolean) => send(`/api/run/${this.params.lens}`, { ...this.request(), on });
+    this.job.replaceChildren(h("span", {}, job.label), job.allow ? h("button", { onclick: () => send("/api/allow", { provider: job.allow, allow: true }) }, "Allow for this repository") : job.running ? h("button", { onclick: () => act(false) }, "Stop") : job.canRun ? h("button", { onclick: () => act(true) }, "Run") : "");
   }
 
   private async load() {
@@ -211,7 +212,9 @@ export class LensPanel implements IContentRenderer {
       }
       if (f.type === "model") {
         const s = select(v, { "": "First available", ...(v ? { [v]: v } : {}) }, (x) => put(k, x));
-        fetch("/api/models").then((r) => r.json()).then((names: any) => { if (Array.isArray(names)) s.append(...names.filter((n) => n !== v).map((n: string) => h("option", { value: n }, n))); });
+        fetch("/api/models").then((r) => r.json()).then((names: any) => { if (Array.isArray(names)) s.append(...names.filter((n) => n.id !== v).map((n) => h("option", { value: n.id }, n.label)));
+          const mine = Array.isArray(names) && names.find((n) => n.id === v);
+          if (mine) s.selectedOptions[0].textContent = mine.label; });
         return row(f.label, s);
       }
       const options = f.type === "select" ? f.options : Object.fromEntries(metrics.filter((m) => !f.numeric || m.type !== "category").map((m) => [m.id, m.name]));

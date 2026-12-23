@@ -2,12 +2,13 @@ import { SymbolCache, answersDb, loadModel } from "../core/cache.ts";
 import { loadRegistry } from "../core/registry.ts";
 import { Ctx, Repo, suggestFilter } from "../core/repo.ts";
 import { Asker } from "../llm/asker.ts";
+import { claude } from "../llm/claude.ts";
 import { type Provider, ollama } from "../llm/provider.ts";
 import index from "../web/index.html";
 
 const LOCAL = new Set(["localhost", "127.0.0.1", "[::1]"]);
 
-export async function serve(root: string, head: string, port: number, log: (s: string) => void = () => {}, provider: Provider = ollama()) {
+export async function serve(root: string, head: string, port: number, log: (s: string) => void = () => {}, providers: Provider[] = [ollama(), claude()]) {
   const registry = await loadRegistry();
   let repo: Repo | null = null;
   let status: { phase: string; done: number; error?: string } = { phase: "Reading history", done: 0 };
@@ -15,7 +16,7 @@ export async function serve(root: string, head: string, port: number, log: (s: s
   const load = async () => {
     const model = await loadModel(root, head, (d, t) => { status = { phase: "Reading history", done: t ? d / t : 0 }; });
     const r = new Repo(model, new SymbolCache());
-    r.ask = new Asker(root, provider, answersDb());
+    r.ask = new Asker(root, providers, answersDb());
     repo = r;
     log(`${model.commits.length} commits, ${model.files.length} files, ${model.authors.length} ${model.authors.length === 1 ? "author" : "authors"}`);
     if (model.shallow) log("This is a shallow clone, so history is cut off. `git fetch --unshallow` gets the rest.");
@@ -84,7 +85,12 @@ export async function serve(root: string, head: string, port: number, log: (s: s
         for (const d of dirs) add(`d:${d}`, "dir", d, "");
         return hits.sort((a, b) => a.score - b.score).slice(0, 40);
       }) },
-      "/api/models": guard((_req, r) => r.ask!.provider.models()),
+      "/api/models": guard((_req, r) => r.ask!.models()),
+      "/api/allow": { POST: guard(async (req, r) => {
+        const b: any = await req.json();
+        r.ask!.setAllowed(String(b.provider), b.allow === true);
+        return { ok: true };
+      }) },
       "/api/run/:id": { POST: guard(async (req, r) => {
         const { lens, body, settings } = await lensRequest(req);
         if (!lens.run) throw new Error(`"${lens.name}" has nothing to run`);

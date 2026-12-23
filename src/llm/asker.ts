@@ -1,4 +1,4 @@
-import { Database } from "bun:sqlite";
+import type { Database } from "bun:sqlite";
 import { git } from "../core/git.ts";
 import { DATA } from "../core/repo.ts";
 import type { Commit } from "../core/types.ts";
@@ -12,11 +12,17 @@ export interface Question {
   choices?: string[];
   /** How much of the commit to send. */
   detail: "message" | "files" | "diff";
+  /** A model of the first provider, or `provider:model` for any other. */
   model: string;
 }
 /** `value` is null when the model couldn't give a usable answer. */
 export interface Answer { value: number | string | null; reason: string }
-export interface AskStatus { running: boolean; queued: number; msEach: number | null; error: string | null }
+export interface AskStatus {
+  running: boolean; queued: number; error: string | null;
+  /** Average time and price per commit so far; null before the first answer. Price is null for free models. */
+  msEach: number | null; costEach: number | null; spent: number;
+}
+interface Job { question: Question; queue: Commit[]; asking: Set<string>; stop: AbortController; error: string | null }
 
 /** Bump when the wording or trimming below changes, so old answers aren't mixed with new ones. */
 const VERSION = 1;
@@ -27,21 +33,50 @@ const schemaFor = (q: Question) => ({
   type: "object", required: ["reason", "value"], additionalProperties: false,
   properties: {
     reason: { type: "string" },
-    value: q.kind === "score" ? { type: "integer", minimum: 0, maximum: 10 } : { type: "string", enum: q.kind === "yesno" ? ["yes", "no"] : q.choices },
+    // Listed out because the Claude API doesn't take `minimum` and `maximum`.
+    value: q.kind === "score" ? { type: "integer", enum: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10] } : { type: "string", enum: q.kind === "yesno" ? ["yes", "no"] : q.choices },
   },
 });
 const keyOf = (q: Question) => JSON.stringify([VERSION, q.model, q.kind, q.detail, q.kind === "choice" ? q.choices : [], q.prompt.trim()]);
 
-/** Puts questions about commits to a model, one at a time, and remembers every answer. */
+/** Puts questions about commits to a model and remembers every answer. */
 export class Asker {
   private memo = new Map<string, Map<string, Answer>>();
-  private jobs = new Map<string, { queue: Commit[]; stop: AbortController; error: string | null }>();
-  private pace = new Map<string, number>();
-  /** Only one request at a time: a local model has one GPU to share. */
-  private turn: Promise<unknown> = Promise.resolve();
+  private jobs = new Map<string, Job>();
+  /** Requests in flight per provider. A local model has one GPU, so its limit is one. */
+  private busy = new Map<string, number>();
+  private sizes = new Map<string, Promise<number>>();
 
-  constructor(private root: string, readonly provider: Provider, private db: Database) {
+  /** The first provider is the default and must be a local one. */
+  constructor(private root: string, readonly providers: Provider[], private db: Database) {
     db.run("CREATE TABLE IF NOT EXISTS answers (question TEXT, sha TEXT, value TEXT, reason TEXT, ms INTEGER, PRIMARY KEY (question, sha))");
+    const columns = db.query("PRAGMA table_info(answers)").all() as { name: string }[];
+    if (!columns.some((c) => c.name === "cost")) db.run("ALTER TABLE answers ADD COLUMN cost REAL");
+    db.run("CREATE TABLE IF NOT EXISTS consent (repo TEXT, provider TEXT, PRIMARY KEY (repo, provider))");
+  }
+
+  /** Which service a model name belongs to, and what that service calls it. */
+  resolve(model: string): { provider: Provider; name: string } {
+    for (const p of this.providers.slice(1)) if (model.startsWith(`${p.id}:`)) return { provider: p, name: model.slice(p.id.length + 1) };
+    return { provider: this.providers[0], name: model };
+  }
+
+  /** Everything that can be picked. A service that's down is left out. */
+  async models(): Promise<{ id: string; label: string }[]> {
+    const lists = await Promise.all(this.providers.map(async (p, i) => (await p.models().catch(() => [])).map((m) => ({ id: i ? `${p.id}:${m}` : m, label: i ? `${p.label?.(m) ?? m} (${p.destination})` : m }))));
+    return lists.flat();
+  }
+
+  allowed(p: Provider): boolean {
+    return !p.needsConsent || !!this.db.query("SELECT 1 FROM consent WHERE repo = ? AND provider = ?").get(this.root, p.id);
+  }
+  /** Allow or forbid sending this repository to a service. Forbidding also stops what is running. */
+  setAllowed(providerId: string, allow: boolean) {
+    const p = this.providers.find((p) => p.id === providerId);
+    if (!p?.needsConsent) throw new Error(`Nothing to allow for "${providerId}"`);
+    if (allow) { this.db.query("INSERT OR IGNORE INTO consent VALUES (?, ?)").run(this.root, p.id); return; }
+    this.db.query("DELETE FROM consent WHERE repo = ? AND provider = ?").run(this.root, p.id);
+    for (const j of this.jobs.values()) if (this.resolve(j.question.model).provider === p) this.stop(j.question);
   }
 
   /** Every answer so far to this question, by commit hash. */
@@ -57,40 +92,36 @@ export class Asker {
 
   status(q: Question): AskStatus {
     const key = keyOf(q), job = this.jobs.get(key);
-    let ms = this.pace.get(key) ?? null;
-    if (ms === null) {
-      const row = this.db.query("SELECT avg(ms) AS ms FROM (SELECT ms FROM answers WHERE question = ? ORDER BY rowid DESC LIMIT 20)").get(key) as { ms: number | null };
-      ms = row.ms;
-      if (ms !== null) this.pace.set(key, ms);
+    const recent = this.db.query("SELECT avg(ms) AS ms, avg(cost) AS cost FROM (SELECT ms, cost FROM answers WHERE question = ? ORDER BY rowid DESC LIMIT 20)").get(key) as { ms: number | null; cost: number | null };
+    const { spent } = this.db.query("SELECT coalesce(sum(cost), 0) AS spent FROM answers WHERE question = ?").get(key) as { spent: number };
+    const queued = job && !job.stop.signal.aborted ? job.queue.length + job.asking.size : 0;
+    return { running: queued > 0, queued, msEach: recent.ms === null ? null : recent.ms / (this.resolve(q.model).provider.concurrency ?? 1), costEach: recent.cost, spent, error: job?.error ?? null };
+  }
+
+  /** A guess at the price per commit before anything is asked, from the size of a few of them. Null if free. */
+  async guessCost(q: Question, commits: Commit[]): Promise<number | null> {
+    const { provider, name } = this.resolve(q.model);
+    if (!provider.cost || !commits.length) return null;
+    let size = this.sizes.get(q.detail);
+    if (!size) {
+      const n = Math.min(8, commits.length), some = Array.from({ length: n }, (_, i) => commits[Math.floor((i * commits.length) / n)]);
+      size = Promise.all(some.map((c) => describeCommit(this.root, c, q.detail))).then((t) => t.reduce((s, x) => s + x.length, 0) / n);
+      this.sizes.set(q.detail, size);
     }
-    return { running: !!job?.queue.length, queued: job?.queue.length ?? 0, msEach: ms, error: job?.error ?? null };
+    // Code runs at about 3 characters a token. Add the instructions, and a short think before answering.
+    return provider.cost(name, ((await size) + SYSTEM.length + q.prompt.length) / 3 + 200, 250);
   }
 
   /** Ask about these commits, skipping any already answered. Returns at once. */
   start(q: Question, commits: Commit[]) {
-    const key = keyOf(q), known = this.answers(q);
+    const { provider } = this.resolve(q.model);
+    if (!this.allowed(provider)) throw new Error(`Sending this repository to ${provider.destination} hasn't been allowed.`);
+    const key = keyOf(q), known = this.answers(q), old = this.jobs.get(key);
     this.stop(q);
-    const job = { queue: commits.filter((c) => !known.has(c.sha)), stop: new AbortController(), error: null as string | null };
-    this.jobs.set(key, job);
-    const next = async (): Promise<void> => {
-      const c = job.queue[0];
-      if (!c || job.stop.signal.aborted) return;
-      const began = performance.now();
-      try {
-        const answer = await this.one(q, c, job.stop.signal);
-        const ms = performance.now() - began, before = this.pace.get(key);
-        this.pace.set(key, before === undefined ? ms : before * 0.8 + ms * 0.2);
-        known.set(c.sha, answer);
-        this.db.query("INSERT OR REPLACE INTO answers VALUES (?, ?, ?, ?, ?)").run(key, c.sha, JSON.stringify(answer.value), answer.reason, Math.round(ms));
-        job.queue.shift();
-      } catch (e) {
-        if (!job.stop.signal.aborted) job.error = (e as Error).message;
-        job.queue = [];
-      }
-      // Go to the back of the line, so two questions take turns.
-      if (job.queue.length) this.line(next);
-    };
-    this.line(next);
+    // Keep requests that are still finishing, so they aren't paid for twice.
+    const asking = old && provider.needsConsent ? old.asking : new Set<string>();
+    this.jobs.set(key, { question: q, queue: commits.filter((c) => !known.has(c.sha) && !asking.has(c.sha)), asking, stop: new AbortController(), error: null });
+    this.pump(provider);
   }
 
   stop(q: Question) {
@@ -98,16 +129,42 @@ export class Asker {
     if (job) { job.stop.abort(); job.queue = []; }
   }
 
-  private line(f: () => Promise<void>) { this.turn = this.turn.then(f); }
+  /** Fill the provider's free slots, taking turns between questions. */
+  private pump(provider: Provider) {
+    while ((this.busy.get(provider.id) ?? 0) < (provider.concurrency ?? 1)) {
+      const next = [...this.jobs].find(([, j]) => j.queue.length && this.resolve(j.question.model).provider === provider);
+      if (!next) return;
+      const [key, job] = next;
+      // To the back of the line.
+      this.jobs.delete(key); this.jobs.set(key, job);
+      const c = job.queue.shift()!;
+      job.asking.add(c.sha);
+      this.busy.set(provider.id, (this.busy.get(provider.id) ?? 0) + 1);
+      this.one(key, job, c).catch((e) => {
+        if (job.stop.signal.aborted) return;
+        job.error = (e as Error).message;
+        job.queue = [];
+      }).finally(() => {
+        job.asking.delete(c.sha);
+        this.busy.set(provider.id, this.busy.get(provider.id)! - 1);
+        this.pump(provider);
+      });
+    }
+  }
 
-  private async one(q: Question, c: Commit, signal: AbortSignal): Promise<Answer> {
+  private async one(key: string, job: Job, c: Commit) {
+    const q = job.question, { provider, name } = this.resolve(q.model), began = performance.now();
     const prompt = `${await describeCommit(this.root, c, q.detail)}\n\nQuestion: ${q.prompt.trim()}${q.kind === "score" ? "\nAnswer with a whole number from 0 (not at all) to 10 (extremely)." : ""}`;
-    let raw: any;
-    try { raw = await this.provider.ask(q.model, SYSTEM, prompt, schemaFor(q), AbortSignal.any([signal, AbortSignal.timeout(180_000)])); }
-    catch (e) { if (e instanceof SyntaxError) return { value: null, reason: "The model's answer was cut off." }; throw e; }
-    const v = raw?.value;
+    // Stopped while reading the commit: send nothing.
+    if (job.stop.signal.aborted) return;
+    // A local model stops at once. A paid request is already spent, so let it finish and keep the answer.
+    const limit = AbortSignal.timeout(180_000), signal = provider.needsConsent ? limit : AbortSignal.any([job.stop.signal, limit]);
+    const r = await provider.ask(name, SYSTEM, prompt, schemaFor(q), signal);
+    const v = (r.json as any)?.value;
     const ok = q.kind === "score" ? Number.isInteger(v) && v >= 0 && v <= 10 : q.kind === "yesno" ? v === "yes" || v === "no" : q.choices!.includes(v);
-    return { value: ok ? v : null, reason: String(raw?.reason ?? "").slice(0, 300) };
+    const answer: Answer = { value: ok ? v : null, reason: String(r.problem ?? (r.json as any)?.reason ?? "").slice(0, 300) };
+    this.answers(q).set(c.sha, answer);
+    this.db.query("INSERT OR REPLACE INTO answers (question, sha, value, reason, ms, cost) VALUES (?, ?, ?, ?, ?, ?)").run(key, c.sha, JSON.stringify(answer.value), answer.reason, Math.round(performance.now() - began), r.cost ?? null);
   }
 }
 

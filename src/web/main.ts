@@ -3,7 +3,7 @@ import { createDockview, themeDark, themeLight } from "dockview-core/dist/dockvi
 import { h, popover } from "./dom.ts";
 import { type Choice, choices, gallery, palette } from "./palette.ts";
 import { LensPanel, type PanelParams, paramsOf } from "./panel.ts";
-import { type RepoInfo, focusOn, on, set, state, store } from "./state.ts";
+import { type RepoInfo, focusOn, on, post, set, state, store } from "./state.ts";
 import { timeline } from "./timeline.ts";
 
 const $ = (id: string) => document.getElementById(id)!;
@@ -97,7 +97,8 @@ async function main() {
     set({ theme });
     dock.updateOptions({ theme: themeOf() });
   };
-  const find = () => palette(add, [["Whole repository", () => focusOn("repo")], ["Clear the filter", () => set({ filter: "" })], ["Reset the layout", defaultLayout], ["Switch light or dark", flip]]);
+  const find = () => palette(add, [["Whole repository", () => focusOn("repo")], ["Clear the filter", () => set({ filter: "" })], ["Reset the layout", defaultLayout],
+    ["Stop sending this repository to Claude", async () => { await post("/api/allow", { provider: "anthropic", allow: false }); set({ filter: state.filter }); }], ["Switch light or dark", flip]]);
   $("theme").onclick = flip;
   $("find").onclick = find;
   $("add").onclick = () => { const close = popover(h("div", { class: "pop sheet", role: "dialog", "aria-label": "Add a lens" }, gallery((c) => { close(); add(c); }))); };

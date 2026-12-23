@@ -20,16 +20,16 @@ afterAll(() => r.cleanup());
 const q: Question = { prompt: "Is it a fix?", kind: "yesno", detail: "message", model: "m" };
 function fake(reply: (prompt: string) => unknown = (p) => ({ reason: "r", value: p.includes("Fix") ? "yes" : "no" })) {
   const seen: string[] = [];
-  const provider: Provider = { id: "fake", destination: "a test", models: async () => ["m"], ask: async (_m, _s, prompt) => { seen.push(prompt); return reply(prompt); } };
+  const provider: Provider = { id: "fake", destination: "a test", models: async () => ["m"], ask: async (_m, _s, prompt) => { seen.push(prompt); return { json: reply(prompt) }; } };
   return { provider, seen };
 }
 const settled = async (a: Asker, question = q) => { while (a.status(question).running) await Bun.sleep(2); };
 
 test("asks each commit once and remembers across restarts", async () => {
-  const db = new Database(":memory:"), one = fake(), a = new Asker(r.root, one.provider, db);
+  const db = new Database(":memory:"), one = fake(), a = new Asker(r.root, [one.provider], db);
   a.start(q, repo.model.commits); await settled(a);
   expect(repo.model.commits.map((c) => a.answers(q).get(c.sha)!.value)).toEqual(["no", "yes", "no"]);
-  const two = fake(), b = new Asker(r.root, two.provider, db);
+  const two = fake(), b = new Asker(r.root, [two.provider], db);
   expect(b.answers(q).size).toBe(3);
   expect(b.status(q).msEach).not.toBeNull();
   b.start(q, repo.model.commits); await settled(b);
@@ -38,14 +38,14 @@ test("asks each commit once and remembers across restarts", async () => {
   expect(b.answers({ ...q, model: "other" }).size).toBe(0);
 });
 test("stopping keeps what was answered", async () => {
-  const f = fake(), a: Asker = new Asker(r.root, { ...f.provider, ask: async (...x) => { a.stop(q); return f.provider.ask(...x); } }, new Database(":memory:"));
+  const f = fake(), a: Asker = new Asker(r.root, [{ ...f.provider, ask: async (...x) => { a.stop(q); return f.provider.ask(...x); } }], new Database(":memory:"));
   a.start(q, repo.model.commits); await settled(a); await Bun.sleep(30);
   expect(f.seen).toHaveLength(1);
   expect(a.status(q).running).toBe(false);
 });
 test("reports a failure and stops, and can be tried again", async () => {
   let broken = true;
-  const f = fake(() => { if (broken) throw new Error("model fell over"); return { reason: "", value: "no" }; }), a = new Asker(r.root, f.provider, new Database(":memory:"));
+  const f = fake(() => { if (broken) throw new Error("model fell over"); return { reason: "", value: "no" }; }), a = new Asker(r.root, [f.provider], new Database(":memory:"));
   a.start(q, repo.model.commits); await settled(a);
   expect(a.status(q).error).toBe("model fell over");
   expect(a.answers(q).size).toBe(0);
@@ -55,7 +55,7 @@ test("reports a failure and stops, and can be tried again", async () => {
   expect(a.answers(q).size).toBe(3);
 });
 test("records unusable answers without inventing a value", async () => {
-  const f = fake(() => ({ reason: "hm", value: 99 })), a = new Asker(r.root, f.provider, new Database(":memory:")), s: Question = { ...q, kind: "score" };
+  const f = fake(() => ({ reason: "hm", value: 99 })), a = new Asker(r.root, [f.provider], new Database(":memory:")), s: Question = { ...q, kind: "score" };
   a.start(s, repo.model.commits.slice(0, 1)); await settled(a, s);
   expect([...a.answers(s).values()]).toEqual([{ value: null, reason: "hm" }]);
 });
@@ -75,7 +75,7 @@ test("shows the model a trimmed diff, without data files", async () => {
 
 test("the lens only asks when told to, then shows and filters answers", async () => {
   const f = fake(), { lenses, reader } = await loadRegistry(), lens = lenses.get("ask")!;
-  repo.ask = new Asker(r.root, f.provider, new Database(":memory:"));
+  repo.ask = new Asker(r.root, [f.provider], new Database(":memory:"));
   const s = { ...Object.fromEntries(Object.entries(lens.settings!).map(([k, v]) => [k, v.default])), detail: "message" };
   const ctx = new Ctx(repo, { from: 0, to: 4e12 });
   let t: any = await lens.compute(ctx, s, reader);

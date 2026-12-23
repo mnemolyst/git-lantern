@@ -5,9 +5,18 @@ export interface Provider {
   destination: string;
   /** Usable models, best guess first. Throws with a readable message if unreachable. */
   models(): Promise<string[]>;
-  /** Ask for JSON that fits the schema. */
-  ask(model: string, system: string, prompt: string, schema: object, signal: AbortSignal): Promise<unknown>;
+  /** True if the user must allow each repository before anything is sent. */
+  needsConsent?: boolean;
+  /** Requests at once. Default 1. */
+  concurrency?: number;
+  /** A model's name for people. */
+  label?(model: string): string;
+  /** Price in US dollars for this many tokens. Leave out if it's free. */
+  cost?(model: string, input: number, output: number): number;
+  /** Ask for JSON that fits the schema. Throw only for trouble that would hit every commit; otherwise return a `problem`. */
+  ask(model: string, system: string, prompt: string, schema: object, signal: AbortSignal): Promise<Reply>;
 }
+export interface Reply { json?: unknown; problem?: string; cost?: number }
 
 const LOOPBACK = /^(localhost|127(\.\d+){3}|\[::1\])$/;
 
@@ -46,7 +55,7 @@ export function ollama(url = ollamaUrl()): Provider {
       }).catch((e) => { throw signal.aborted ? e : down(); });
       const body: any = await r.json();
       if (!r.ok) throw new Error(`Ollama: ${body.error ?? r.status}`);
-      return JSON.parse(body.message.content);
+      try { return { json: JSON.parse(body.message.content) }; } catch { return { problem: "The model's answer was cut off." }; }
     },
   };
 }

@@ -59,7 +59,11 @@ export interface MetricReader {
 }
 
 /** Slow work behind a lens: shown as a line with a Run or Stop button. */
-export interface Job { running: boolean; canRun: boolean; label: string }
+export interface Job {
+  running: boolean; canRun: boolean; label: string;
+  /** Shows an Allow button in place of Run: the id of a service that must be allowed first. */
+  allow?: string;
+}
 export interface Axis { label: string; type: Metric["type"]; unit?: string; change?: boolean; categories?: string[] }
 export interface Item { id: string; name: string; label: string; path: string[] }
 export type Shape = { note?: string; job?: Job } & (

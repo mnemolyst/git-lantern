@@ -39,11 +39,26 @@ What's planned is in [docs/roadmap.md](docs/roadmap.md).
 
 ## Asking a model
 
-"Ask about each commit" and "Score commits over time" put your question to a model running in [Ollama](https://ollama.com), one commit at a time. Nothing is asked until you press Run. You can stop at any point, and answers are kept, so asking again only covers what is left.
+"Ask about each commit" and "Score commits over time" put your question to a model about each commit. By default that is a local model running in [Ollama](https://ollama.com). Nothing is asked until you press Run. You can stop at any point, and answers are kept, so asking again only covers what is left.
 
 - The model sees the commit message, the list of files, and up to about 6,000 characters of the diff. The panel settings can cut that down, which is faster.
-- Models that Ollama runs in its cloud are left out, so code stays on your computer. If `OLLAMA_HOST` points to another machine, the panel names it before you press Run.
-- Small models make mistakes. The "Why" column is there so you can check.
+- Models that Ollama runs in its cloud are left out, so code stays on your computer unless you choose Claude. If `OLLAMA_HOST` points to another machine, the panel names it before you press Run.
+- Models make mistakes, small ones especially. The "Why" column is there so you can check.
+
+### Using Claude
+
+Claude is faster than most local models, but it sends your commits to Anthropic and costs money. It is never used unless you pick it.
+
+```sh
+ant auth login   # or set ANTHROPIC_API_KEY, ant CLI: https://platform.claude.com/docs/en/cli-sdks-libraries/cli/quickstart
+```
+
+Then start `git lantern`, open the panel's settings, and choose a Claude model. Haiku 5.5 is the cheapest and suits sorting commits.
+
+- The panel says what would be sent and roughly what it would cost. Nothing is sent until you allow it for that repository and press Run.
+- Once answers come in, the estimate uses their real token counts, and the panel shows what has been spent on that question.
+- Stop sends no new requests. The few already on their way are paid for, so their answers are kept.
+- To take permission back, press Ctrl K and choose "Stop sending this repository to Claude".
 
 ## Adding your own
 

@@ -24,7 +24,7 @@ beforeAll(async () => {
   repo = new Repo(await indexRepo(r.root), new SymbolCache(":memory:"));
   await repo.parseAll();
   reg = await loadRegistry();
-  repo.ask = new Asker(r.root, { id: "fake", destination: "a test", models: async () => ["m"], ask: async () => ({}) }, new Database(":memory:"));
+  repo.ask = new Asker(r.root, [{ id: "fake", destination: "a test", models: async () => ["m"], ask: async () => ({}) }], new Database(":memory:"));
 });
 afterAll(() => r.cleanup());
 

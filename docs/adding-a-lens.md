@@ -74,7 +74,7 @@ export default defineLens({
 
 ## A model service
 
-Implement `Provider` in `src/llm/provider.ts`. `destination` must say truthfully where code is sent, because the user sees it before pressing Run.
+Implement `Provider` from `src/llm/provider.ts`; `src/llm/claude.ts` is an example. Add it to the list in `src/server/server.ts`, after Ollama. `destination` must say truthfully where code is sent, because the user sees it before pressing Run. Set `needsConsent` if code leaves the computer.
 
 ## A language
 
