@@ -36,7 +36,7 @@ export class Repo {
   symbolsReady = false;
   symbolProgress = 0;
   private syms = new Map<string, Sym[]>();
-  private history = new Map<number, Map<string, SymStep[]>>();
+  private history = new Map<number, { at: number; parsed: number; steps: Map<string, SymStep[]> }>();
   private snaps = new Map<number, { fid: number; state: FileState }[]>();
   /** Authors by commits over all of history. Fixed, so a color always means the same person. */
   authorRank: number[];
@@ -88,13 +88,16 @@ export class Repo {
     }
     let done = todo.size - missing.length;
     let batch: [string, Sym[]][] = [];
+    let paused = performance.now();
     const flush = () => { this.cache?.putAll(batch); batch = []; };
     await readBlobs(this.model.root, missing, async (blob, text) => {
       const lang = languageOf(todo.get(blob)!)!;
       const syms = await parseSymbols(text, lang);
       this.syms.set(blob, syms);
       batch.push([symbolKey(blob, lang), syms]);
-      if (++done % 50 === 0) { this.symbolProgress = done / todo.size; progress(done, todo.size); flush(); await Bun.sleep(0); }
+      if (++done % 50 === 0) { this.symbolProgress = done / todo.size; progress(done, todo.size); flush(); }
+      // Let the server answer requests: by time, because one big file can take as long as fifty small ones.
+      if (performance.now() - paused > 30) { await Bun.sleep(0); paused = performance.now(); }
     });
     flush();
     this.symbolProgress = 1;
@@ -107,17 +110,29 @@ export class Repo {
    * commit that wrote it landed at that step, so this needs no extra diffing.
    */
   symbolHistory(fid: number): Map<string, SymStep[]> {
-    let h = this.history.get(fid);
-    if (h) return h;
-    h = new Map();
+    // While files are still being parsed, a history holds until more versions of this file arrive.
+    const kept = this.history.get(fid);
+    if (kept?.at === this.syms.size) return kept.steps;
+    const parsed = this.model.files[fid].states.reduce((n, st) => n + (this.syms.has(st.blob) ? 1 : 0), 0);
+    if (kept?.parsed === parsed) { kept.at = this.syms.size; return kept.steps; }
+    const h = new Map<string, SymStep[]>();
     const { commits } = this.model;
     for (const st of this.model.files[fid].states) {
-      for (const sym of this.symbols(st)) {
+      const syms = this.symbols(st);
+      if (!syms.length) continue;
+      // Find the few new lines once, not once per symbol: big files have thousands of runs.
+      const fresh: [start: number, end: number][] = [];
+      for (let i = 0, at = 0; i < st.runs.length; i += 2) {
+        const next = at + st.runs[i + 1];
+        if (commits[st.runs[i]].landed === st.pos) fresh.push([at, next]);
+        at = next;
+      }
+      for (const sym of syms) {
         const steps = h.get(sym.name) ?? [];
         const prev = steps[steps.length - 1];
         const lines = sym.end - sym.start;
         let added = 0;
-        eachRun(st.runs, sym.start, sym.end, (c, n) => { if (commits[c].landed === st.pos) added += n; });
+        for (const [from, to] of fresh) added += Math.max(0, Math.min(to, sym.end) - Math.max(from, sym.start));
         if (!prev) added = lines;
         const deleted = prev ? Math.max(0, prev.lines + added - lines) : 0;
         if (!prev || added || deleted || prev.branches !== sym.branches)
@@ -125,7 +140,7 @@ export class Repo {
         h.set(sym.name, steps);
       }
     }
-    if (this.symbolsReady) this.history.set(fid, h);
+    this.history.set(fid, { at: this.syms.size, parsed, steps: h });
     return h;
   }
 

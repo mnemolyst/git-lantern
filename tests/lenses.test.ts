@@ -101,3 +101,16 @@ test("rank correlation", () => {
   expect(pearson(ranks([1, 2, 3]), ranks([10, 200, 3000]))).toBeCloseTo(1);
   expect(pearson([1, 1], [1, 2])).toBe(0);
 });
+
+test("function histories pick up versions that are parsed later, and are kept in between", async () => {
+  const fresh = new Repo(repo.model), all = (repo as any).syms as Map<string, any>, some = (fresh as any).syms as Map<string, any>;
+  const f = repo.model.files.find((f) => f.states.filter((s) => all.get(s.blob)?.length).length > 1)!;
+  const blobs = [...new Set(f.states.map((s) => s.blob).filter((b) => all.has(b)))];
+  some.set(blobs[0], all.get(blobs[0]));
+  const early = fresh.symbolHistory(f.id);
+  some.set("a version of some other file", []);
+  expect(fresh.symbolHistory(f.id)).toBe(early);
+  for (const b of blobs) some.set(b, all.get(b));
+  expect(fresh.symbolHistory(f.id)).toEqual(repo.symbolHistory(f.id));
+  expect(fresh.symbolHistory(f.id)).not.toBe(early);
+});

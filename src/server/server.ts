@@ -102,7 +102,7 @@ export async function serve(root: string, head: string, port: number, log: (s: s
         const usesSymbols = lens.needsSymbols || (b.granularity !== "file" && /:/.test(b.scope ?? "")) || ["function", "class"].includes(b.granularity)
           || Object.entries(lens.settings ?? {}).some(([k, v]) => v.type === "metric" && registry.metrics.get(settings[k])?.needsSymbols);
         const data = await lens.compute(ctxOf(r, { ...b, scope: lens.wholeRepo ? "repo" : b.scope }), settings, registry.reader);
-        return { ...data, partial: usesSymbols && !r.symbolsReady };
+        return { ...data, partial: usesSymbols && !r.symbolsReady, progress: r.symbolProgress };
       }) },
     },
     fetch: () => json({ error: "Not found" }, 404),

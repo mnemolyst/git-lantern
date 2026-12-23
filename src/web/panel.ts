@@ -102,7 +102,6 @@ export class LensPanel implements IContentRenderer {
     this.waiting = window.setTimeout(() => this.load(), delay);
   }
 
-  private polling = false;
   private request() {
     const { pin, granularity, settings } = this.params;
     return { window: state.window, scope: pin === "repo" ? "repo" : pin?.id ?? state.scope.id, granularity, settings, filter: state.filter };
@@ -121,21 +120,22 @@ export class LensPanel implements IContentRenderer {
     this.job.replaceChildren(h("span", {}, job.label), job.allow ? h("button", { onclick: () => send("/api/allow", { provider: job.allow, allow: true }) }, "Allow for this repository") : job.running ? h("button", { onclick: () => act(false) }, "Stop") : job.canRun ? h("button", { onclick: () => act(true) }, "Run") : "");
   }
 
-  private async load() {
+  /** `quiet` is for checking on work in progress: nothing the user did, so nothing should flicker. */
+  private async load(quiet = false) {
     this.ask?.abort();
     const ask = (this.ask = new AbortController());
-    if (!this.polling) this.stage.classList.add("busy");
-    this.polling = false;
+    if (!quiet) this.stage.classList.add("busy");
+    const began = performance.now();
     const { pin } = this.params;
     try {
-      const data = await post<Shape & { partial?: boolean }>(`/api/lens/${this.params.lens}`, this.request(), ask.signal);
+      const data = await post<Shape & { partial?: boolean; progress?: number }>(`/api/lens/${this.params.lens}`, this.request(), ask.signal);
       this.data = data;
       this.what.textContent = pin === "repo" ? "Whole repository" : pin ? `Pinned: ${pin.label}` : this.params.question ?? this.lens!.question;
-      this.note.textContent = [data.partial ? "Still reading functions and classes, so this is incomplete." : "", data.note ?? ""].filter(Boolean).join(" ");
+      this.note.textContent = [data.partial ? `Still reading functions and classes (${Math.floor((data.progress ?? 0) * 100)}%), so this is incomplete.` : "", data.note ?? ""].filter(Boolean).join(" ");
       this.note.hidden = !this.note.textContent;
-      if (data.partial) this.waiting = window.setTimeout(() => this.load(), 1500);
       this.showJob();
-      if (data.job?.running) { this.polling = true; this.waiting = window.setTimeout(() => this.load(), 1500); }
+      // Slow answers are asked for less often, so checking doesn't hold up the work itself.
+      if (data.partial || data.job?.running) this.waiting = window.setTimeout(() => this.load(true), Math.max(1500, 5 * (performance.now() - began)));
       this.draw();
     } catch (e) {
       if (ask.signal.aborted) return;
