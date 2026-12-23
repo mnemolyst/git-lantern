@@ -2,7 +2,7 @@
 
 Not built yet, roughly in order.
 
-1. **Ask a model.** A prompt becomes a metric for each commit. Ollama by default; cloud models only when switched on for that repository, with a clear notice of what is sent. Shows an estimate before running, and caches by commit, prompt and model.
+1. **More from the per-commit questions.** Cloud models, only when switched on for that repository and with a clear notice of what is sent. Answers as a filter for every panel ("only bug fixes"), and as a metric for files.
 2. **Structure.** Who creates instances of what, who calls what, who reads or writes global state. A graph lens. Found by static analysis, so labelled as approximate.
 3. **In plain words.** The focus explained at a chosen reading level, and "what happened in this window?". Builds on 1.
 4. **Test coverage.** Reads lcov and Cobertura reports, matched to commits.

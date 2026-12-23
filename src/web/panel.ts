@@ -33,6 +33,7 @@ export class LensPanel implements IContentRenderer {
   private cleanup: (() => void)[] = [];
   private what = h("span", { class: "what" });
   private note = h("div", { class: "note", hidden: true });
+  private job = h("div", { class: "job", hidden: true });
   private legend = h("div", { class: "legend" });
   private stage = h("div", { class: "stage" });
   private toggle = { "2d": h("button", { onclick: () => this.change({ view: "2d" }) }, "2D"), "3d": h("button", { onclick: () => this.change({ view: "3d" }) }, "3D") };
@@ -72,7 +73,7 @@ export class LensPanel implements IContentRenderer {
       h("div", { class: "bar" }, this.what, this.toggle["2d"], this.toggle["3d"],
         button("⚙", "Panel settings (or right-click the panel)", (e) => this.openSettings(e.clientX, e.clientY)),
         button("◫", "Split to the right", () => this.split(this.api.id, "right")), button("⊟", "Split below", () => this.split(this.api.id, "below"))),
-      this.note, this.stage, this.legend);
+      this.job, this.note, this.stage, this.legend);
     this.refresh(0);
   }
 
@@ -101,19 +102,39 @@ export class LensPanel implements IContentRenderer {
     this.waiting = window.setTimeout(() => this.load(), delay);
   }
 
+  private polling = false;
+  private request() {
+    const { pin, granularity, settings } = this.params;
+    return { window: state.window, scope: pin === "repo" ? "repo" : pin?.id ?? state.scope.id, granularity, settings, filter: state.filter };
+  }
+
+  /** The line that says what slow work is left, with its Run or Stop button. */
+  private showJob() {
+    const job = this.data?.job;
+    this.job.hidden = !job?.label;
+    if (!job) return;
+    const act = async (on: boolean) => {
+      try { await post(`/api/run/${this.params.lens}`, { ...this.request(), on }); } catch (e) { this.job.textContent = (e as Error).message; return; }
+      this.refresh(150);
+    };
+    this.job.replaceChildren(h("span", {}, job.label), job.running ? h("button", { onclick: () => act(false) }, "Stop") : job.canRun ? h("button", { onclick: () => act(true) }, "Run") : "");
+  }
+
   private async load() {
     this.ask?.abort();
     const ask = (this.ask = new AbortController());
-    this.stage.classList.add("busy");
-    const { pin, granularity, settings } = this.params;
-    const scope = pin === "repo" ? "repo" : pin?.id ?? state.scope.id;
+    if (!this.polling) this.stage.classList.add("busy");
+    this.polling = false;
+    const { pin } = this.params;
     try {
-      const data = await post<Shape & { partial?: boolean }>(`/api/lens/${this.params.lens}`, { window: state.window, scope, granularity, settings, filter: state.filter }, ask.signal);
+      const data = await post<Shape & { partial?: boolean }>(`/api/lens/${this.params.lens}`, this.request(), ask.signal);
       this.data = data;
       this.what.textContent = pin === "repo" ? "Whole repository" : pin ? `Pinned: ${pin.label}` : this.params.question ?? this.lens!.question;
       this.note.textContent = [data.partial ? "Still reading functions and classes, so this is incomplete." : "", data.note ?? ""].filter(Boolean).join(" ");
       this.note.hidden = !this.note.textContent;
       if (data.partial) this.waiting = window.setTimeout(() => this.load(), 1500);
+      this.showJob();
+      if (data.job?.running) { this.polling = true; this.waiting = window.setTimeout(() => this.load(), 1500); }
       this.draw();
     } catch (e) {
       if (ask.signal.aborted) return;
@@ -182,6 +203,16 @@ export class LensPanel implements IContentRenderer {
       if (f.type === "number") {
         const i = h("input", { type: "number", value: v, min: f.min, max: f.max, step: f.step, onchange: () => { if (i.value !== "" && i.checkValidity()) put(k, Number(i.value)); else i.reportValidity(); } });
         return row(f.label, i);
+      }
+      if (f.type === "text") {
+        const t = h("textarea", { rows: f.default.length > 40 ? 3 : 1, onchange: () => put(k, t.value) });
+        t.value = v;
+        return h("label", { class: "wide" }, f.label, t);
+      }
+      if (f.type === "model") {
+        const s = select(v, { "": "First available", ...(v ? { [v]: v } : {}) }, (x) => put(k, x));
+        fetch("/api/models").then((r) => r.json()).then((names: any) => { if (Array.isArray(names)) s.append(...names.filter((n) => n !== v).map((n: string) => h("option", { value: n }, n))); });
+        return row(f.label, s);
       }
       const options = f.type === "select" ? f.options : Object.fromEntries(metrics.filter((m) => !f.numeric || m.type !== "category").map((m) => [m.id, m.name]));
       return row(f.label, select(v, options, (x) => put(k, x)));

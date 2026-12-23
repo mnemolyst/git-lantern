@@ -7,6 +7,8 @@ bun install
 bun src/cli.ts ~/path/to/repo
 ```
 
+Or run `bun link` once, and then `git lantern` works in any repository.
+
 This opens a page with three parts:
 
 - **The timeline** along the bottom shows every commit. Drag either end of the window, slide it, or press Play.
@@ -34,6 +36,14 @@ If data files would drown out the code, the filter starts with them left out. Cl
 Codebase map (treemap or bubbles; size, color and height from any metric), lines by author, code age strata, hotspots, compare any two metrics, change coupling, functions that only grow, commits, and source with line ages.
 
 What's planned is in [docs/roadmap.md](docs/roadmap.md).
+
+## Asking a model
+
+"Ask about each commit" and "Score commits over time" put your question to a model running in [Ollama](https://ollama.com), one commit at a time. Nothing is asked until you press Run. You can stop at any point, and answers are kept, so asking again only covers what is left.
+
+- The model sees the commit message, the list of files, and up to about 6,000 characters of the diff. The panel settings can cut that down, which is faster.
+- Models that Ollama runs in its cloud are left out, so code stays on your computer. If `OLLAMA_HOST` points to another machine, the panel names it before you press Run.
+- Small models make mistakes. The "Why" column is there so you can check.
 
 ## Adding your own
 

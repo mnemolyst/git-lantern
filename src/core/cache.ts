@@ -23,6 +23,15 @@ export async function loadModel(root: string, head: string, progress: (d: number
   return m;
 }
 
+/** Answers from models can take hours to collect, so they get a file of their own. */
+export function answersDb(): Database {
+  mkdirSync(cacheDir, { recursive: true });
+  const db = new Database(join(cacheDir, "answers.sqlite"));
+  db.run("PRAGMA journal_mode = WAL");
+  db.run("PRAGMA busy_timeout = 3000");
+  return db;
+}
+
 /** Parsed symbols by blob hash, shared by every repository. */
 export class SymbolCache {
   private db: Database;

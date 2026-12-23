@@ -26,7 +26,10 @@ export type Setting =
   | { type: "metric"; label: string; default: string; numeric?: boolean; optional?: boolean }
   | { type: "select"; label: string; default: string; options: Record<string, string> }
   | { type: "number"; label: string; default: number; min?: number; max?: number; step?: number }
-  | { type: "bool"; label: string; default: boolean };
+  | { type: "bool"; label: string; default: boolean }
+  | { type: "text"; label: string; default: string }
+  /** A model to ask. Empty means the first one available. */
+  | { type: "model"; label: string; default: string };
 type Settings = Record<string, any>;
 
 export interface Lens {
@@ -34,7 +37,7 @@ export interface Lens {
   name: string;
   /** The question this lens answers, in plain words. Shown in the gallery. */
   question: string;
-  category: "Shape" | "People" | "Time" | "Risk" | "Relations" | "Code";
+  category: "Shape" | "People" | "Time" | "Risk" | "Relations" | "Code" | "Ask";
   /** Decides which renderers draw it. Tree, series, points and graph each have 2D and 3D. */
   shape: Shape["shape"];
   /** Ignore the focus and always look at the whole repository. */
@@ -44,6 +47,8 @@ export interface Lens {
   /** Ready-made variations, listed alongside the lens. */
   presets?: { name: string; question: string; settings: Settings }[];
   compute(ctx: Ctx, settings: Settings, metrics: MetricReader): Shape | Promise<Shape>;
+  /** Start or stop slow work, when the user asks for it. compute() must never start it by itself; it reports on it through `job`. */
+  run?(ctx: Ctx, settings: Settings, on: boolean): Promise<void>;
 }
 export const defineLens = (l: Lens) => l;
 
@@ -53,9 +58,11 @@ export interface MetricReader {
   read(id: string, nodes: Node[], ctx: Ctx, change?: boolean): Value[];
 }
 
+/** Slow work behind a lens: shown as a line with a Run or Stop button. */
+export interface Job { running: boolean; canRun: boolean; label: string }
 export interface Axis { label: string; type: Metric["type"]; unit?: string; change?: boolean; categories?: string[] }
 export interface Item { id: string; name: string; label: string; path: string[] }
-export type Shape = { note?: string } & (
+export type Shape = { note?: string; job?: Job } & (
   | { shape: "tree"; items: (Item & { size: number; color: Value; height: number | null })[]; layout: string; size: Axis; color: Axis; height: Axis }
   | { shape: "series"; x: number[]; keys: string[]; values: number[][]; unit: string; ordered?: boolean }
   | { shape: "points"; items: (Item & { x: number; y: number; z: number; size: number })[]; x: Axis; y: Axis; z: Axis; size: Axis; log: boolean }

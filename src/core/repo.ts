@@ -2,6 +2,7 @@ import { extension, languageOf } from "../languages/index.ts";
 import { SymbolCache } from "./cache.ts";
 import { git, readBlobs } from "./git.ts";
 import { parseSymbols, symbolKey } from "./symbols.ts";
+import type { Asker } from "../llm/asker.ts";
 import type { FileState, Model, Sym } from "./types.ts";
 
 export interface Window { from: number; to: number }
@@ -30,6 +31,8 @@ const MAX_PARSE_BYTES = 1_000_000;
 
 /** Answers questions about a Model. All lenses go through this. */
 export class Repo {
+  /** Set by the server; absent when no model can be asked. */
+  ask?: Asker;
   symbolsReady = false;
   symbolProgress = 0;
   private syms = new Map<string, Sym[]>();
@@ -150,7 +153,7 @@ export function pathFilter(text: string): (path: string) => boolean {
   return (p) => (!yes.length || yes.some((t) => t.test(p))) && !no.some((t) => t.test(p));
 }
 
-const DATA = new Set("obj mtl stl ply csv tsv json jsonl geojson xml svg lock ipynb map txt log sql yaml yml snap po pbxproj".split(" "));
+export const DATA = new Set("obj mtl stl ply csv tsv json jsonl geojson xml svg lock ipynb map txt log sql yaml yml snap po pbxproj".split(" "));
 
 /** Data files that would drown out the code, as filter text the user can see and edit. */
 export function suggestFilter(repo: Repo): string {

@@ -1,3 +1,4 @@
+import { Database } from "bun:sqlite";
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { SymbolCache } from "../src/core/cache.ts";
 import { indexRepo } from "../src/core/indexer.ts";
@@ -6,6 +7,7 @@ import { Ctx, type Granularity, Repo, pathFilter } from "../src/core/repo.ts";
 import { parseSymbols } from "../src/core/symbols.ts";
 import { languageOf } from "../src/languages/index.ts";
 import { pearson, ranks } from "../src/lenses/correlate.ts";
+import { Asker } from "../src/llm/asker.ts";
 import { lines, makeRepo } from "./helpers.ts";
 
 let r: Awaited<ReturnType<typeof makeRepo>>, repo: Repo, reg: Awaited<ReturnType<typeof loadRegistry>>;
@@ -22,6 +24,7 @@ beforeAll(async () => {
   repo = new Repo(await indexRepo(r.root), new SymbolCache(":memory:"));
   await repo.parseAll();
   reg = await loadRegistry();
+  repo.ask = new Asker(r.root, { id: "fake", destination: "a test", models: async () => ["m"], ask: async () => ({}) }, new Database(":memory:"));
 });
 afterAll(() => r.cleanup());
 

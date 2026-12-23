@@ -43,6 +43,8 @@ kbd { font: 11px system-ui, sans-serif; color: var(--muted); margin-left: 4px; }
 .stage { flex: 1; min-height: 0; position: relative; overflow: hidden; }
 .stage > canvas { display: block; position: absolute; inset: 0; }
 .stage.busy { opacity: .55; transition: opacity .2s .25s; }
+.job { display: flex; align-items: center; gap: 8px; padding: 3px 10px; font-size: 12px; }
+.job button { padding: 2px 10px; font-size: 12px; }
 .note, .legend { padding: 2px 10px; color: var(--muted); font-size: 12px; }
 .legend { display: flex; flex-wrap: wrap; gap: 2px 12px; align-items: center; padding-bottom: 6px; min-height: 24px; }
 .legend i { display: inline-block; width: 9px; height: 9px; border-radius: 2px; margin-right: 5px; }
@@ -79,6 +81,8 @@ tr.on td { background: var(--accent-soft); }
 .form { padding: 12px; width: 300px; max-height: 80vh; overflow: auto; display: grid; gap: 9px; }
 .form h2 { font-size: 13px; margin: 0; }
 .form label { display: grid; grid-template-columns: 1fr 150px; gap: 8px; align-items: center; }
+.form label.wide { grid-template-columns: 1fr; gap: 4px; }
+.form textarea { font: inherit; color: inherit; background: var(--surface); border: 1px solid var(--line); border-radius: 5px; padding: 5px 8px; resize: vertical; width: 100%; }
 .form label > input[type="checkbox"] { justify-self: start; }
 .form select, .form input[type="number"] { width: 100%; min-width: 0; }
 .form hr { border: 0; border-top: 1px solid var(--line); width: 100%; margin: 2px 0; }

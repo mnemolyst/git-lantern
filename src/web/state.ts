@@ -6,7 +6,7 @@ export interface RepoInfo {
   commits: { id: number; time: number; author: number; subject: string }[];
   authors: string[];
   metrics: Omit<Metric, "compute" | "categories">[];
-  lenses: Omit<Lens, "compute">[];
+  lenses: Omit<Lens, "compute" | "run">[];
 }
 
 /** Everything the panels share. Change it with set(); listen with on(). */
@@ -52,7 +52,7 @@ export async function focusOn(id: string) {
 /** Does an item have to do with the selection? A file relates to its folder and its functions. */
 export function related(id: string, label: string): boolean {
   const s = state.selected;
-  if (!s) return true;
+  if (!s || !id) return true;
   if (id === s.id || id.startsWith(s.id + ":") || s.id.startsWith(id + ":")) return true;
   if (s.id.startsWith("d:")) return label.startsWith(s.label + "/");
   return id.startsWith("d:") && s.label.startsWith(label + "/");

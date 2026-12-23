@@ -1,22 +1,26 @@
-import { SymbolCache, loadModel } from "../core/cache.ts";
+import { SymbolCache, answersDb, loadModel } from "../core/cache.ts";
 import { loadRegistry } from "../core/registry.ts";
 import { Ctx, Repo, suggestFilter } from "../core/repo.ts";
+import { Asker } from "../llm/asker.ts";
+import { type Provider, ollama } from "../llm/provider.ts";
 import index from "../web/index.html";
 
 const LOCAL = new Set(["localhost", "127.0.0.1", "[::1]"]);
 
-export async function serve(root: string, head: string, port: number, log: (s: string) => void = () => {}) {
+export async function serve(root: string, head: string, port: number, log: (s: string) => void = () => {}, provider: Provider = ollama()) {
   const registry = await loadRegistry();
   let repo: Repo | null = null;
   let status: { phase: string; done: number; error?: string } = { phase: "Reading history", done: 0 };
 
   const load = async () => {
     const model = await loadModel(root, head, (d, t) => { status = { phase: "Reading history", done: t ? d / t : 0 }; });
-    repo = new Repo(model, new SymbolCache());
+    const r = new Repo(model, new SymbolCache());
+    r.ask = new Asker(root, provider, answersDb());
+    repo = r;
     log(`${model.commits.length} commits, ${model.files.length} files, ${model.authors.length} ${model.authors.length === 1 ? "author" : "authors"}`);
     if (model.shallow) log("This is a shallow clone, so history is cut off. `git fetch --unshallow` gets the rest.");
     status = { phase: "Reading functions and classes", done: 0 };
-    await repo.parseAll((d, t) => { status = { phase: "Reading functions and classes", done: d / t }; });
+    await r.parseAll((d, t) => { status = { phase: "Reading functions and classes", done: d / t }; });
     status = { phase: "", done: 1 };
   };
   load().catch((e) => { status = { phase: "", done: 0, error: String(e.message ?? e) }; log(`Failed: ${e.stack ?? e}`); });
@@ -34,6 +38,16 @@ export async function serve(root: string, head: string, port: number, log: (s: s
   };
   const ctxOf = (r: Repo, b: any) => new Ctx(r, b.window, b.scope, b.granularity, b.filter);
 
+  /** The lens named in the URL, and its settings with defaults filled in. */
+  const lensRequest = async (req: Request) => {
+    const id = decodeURIComponent(new URL(req.url).pathname.split("/").pop()!);
+    const lens = registry.lenses.get(id);
+    if (!lens) throw new Error(`No lens called "${id}"`);
+    const body: any = await req.json();
+    const defaults = Object.fromEntries(Object.entries(lens.settings ?? {}).map(([k, v]) => [k, v.default]));
+    return { lens, body, settings: { ...defaults, ...body.settings } as Record<string, any> };
+  };
+
   return Bun.serve({
     port, hostname: "127.0.0.1", idleTimeout: 60,
     development: process.env.GIT_LANTERN_DEV ? { hmr: true } : false,
@@ -45,7 +59,7 @@ export async function serve(root: string, head: string, port: number, log: (s: s
         commits: r.model.commits.map((c) => ({ id: c.id, time: c.time, author: c.author, subject: c.subject })),
         authors: r.model.authors.map((a) => a.name),
         metrics: [...registry.metrics.values()].map(({ compute, categories, ...m }) => m),
-        lenses: [...registry.lenses.values()].map(({ compute, ...l }) => l),
+        lenses: [...registry.lenses.values()].map(({ compute, run, ...l }) => ({ ...l, runs: !!run })),
       })),
       "/api/activity": { POST: guard(async (req, r) => {
         const ctx = ctxOf(r, await req.json());
@@ -70,13 +84,15 @@ export async function serve(root: string, head: string, port: number, log: (s: s
         for (const d of dirs) add(`d:${d}`, "dir", d, "");
         return hits.sort((a, b) => a.score - b.score).slice(0, 40);
       }) },
+      "/api/models": guard((_req, r) => r.ask!.provider.models()),
+      "/api/run/:id": { POST: guard(async (req, r) => {
+        const { lens, body, settings } = await lensRequest(req);
+        if (!lens.run) throw new Error(`"${lens.name}" has nothing to run`);
+        await lens.run(ctxOf(r, body), settings, !!body.on);
+        return { ok: true };
+      }) },
       "/api/lens/:id": { POST: guard(async (req, r) => {
-        const id = decodeURIComponent(new URL(req.url).pathname.split("/").pop()!);
-        const lens = registry.lenses.get(id);
-        if (!lens) throw new Error(`No lens called "${id}"`);
-        const b: any = await req.json();
-        const defaults = Object.fromEntries(Object.entries(lens.settings ?? {}).map(([k, v]) => [k, v.default]));
-        const settings = { ...defaults, ...b.settings };
+        const { lens, body: b, settings } = await lensRequest(req);
         const usesSymbols = lens.needsSymbols || (b.granularity !== "file" && /:/.test(b.scope ?? "")) || ["function", "class"].includes(b.granularity)
           || Object.entries(lens.settings ?? {}).some(([k, v]) => v.type === "metric" && registry.metrics.get(settings[k])?.needsSymbols);
         const data = await lens.compute(ctxOf(r, { ...b, scope: lens.wholeRepo ? "repo" : b.scope }), settings, registry.reader);

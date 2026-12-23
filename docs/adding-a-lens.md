@@ -57,6 +57,10 @@ export default defineLens({
 
 `settings` becomes the right-click form. `presets` adds ready-made variations to the gallery. Give rows and items the node's `id` and they join in highlighting, focusing and menus.
 
+### Slow work
+
+`compute` runs every time the window moves, so it must be quick. If a lens has slow work to do, give it a `run` function, which is called only when the user presses Run or Stop, and have `compute` return a `job` that says how it is going. `src/lenses/ask.ts` does this.
+
 ## What `ctx` offers
 
 - `ctx.nodes()`: files or functions in the focus, at the window's end
@@ -67,6 +71,10 @@ export default defineLens({
 - `ctx.model`: commits, authors, everything else
 
 `tests/lenses.test.ts` runs every lens against every kind of focus and window, so yours is covered as soon as it exists. Run `bun run test` and `bun run check`.
+
+## A model service
+
+Implement `Provider` in `src/llm/provider.ts`. `destination` must say truthfully where code is sent, because the user sees it before pressing Run.
 
 ## A language
 
