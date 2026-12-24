@@ -41,7 +41,8 @@ export class StructureIndex {
     if (!this.repo.symbolsReady) return null;
     const snap = this.repo.snapshot(pos), missing = snap.filter(({ state }) => this.wants(state) && !this.load(state));
     if (missing.length) {
-      for (const { state } of missing) this.queue.set(state.blob, state);
+      // To the end of the queue, which is read first: what was asked for last is what's on screen.
+      for (const { state } of missing) { this.queue.delete(state.blob); this.queue.set(state.blob, state); }
       this.total = Math.max(this.total, this.queue.size);
       this.working ??= this.read().finally(() => { this.working = null; });
       return null;
@@ -66,7 +67,7 @@ export class StructureIndex {
   private async read() {
     // Sliding the window adds to the queue, so keep going until it's empty.
     while (this.queue.size) {
-      const part = [...this.queue.values()].slice(0, 100), at = new Map(part.map((s) => [s.blob, s]));
+      const part = [...this.queue.values()].slice(-100), at = new Map(part.map((s) => [s.blob, s]));
       let paused = performance.now();
       const rows: [string, Info][] = [];
       await readBlobs(this.repo.model.root, [...at.keys()], async (blob, text) => {
