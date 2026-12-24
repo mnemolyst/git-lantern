@@ -13,8 +13,18 @@ export interface Provider {
   label?(model: string): string;
   /** Price in US dollars for this many tokens. Leave out if it's free. */
   cost?(model: string, input: number, output: number): number;
-  /** Ask for JSON that fits the schema. Throw only for trouble that would hit every commit; otherwise return a `problem`. */
-  ask(model: string, system: string, prompt: string, schema: object, signal: AbortSignal): Promise<Reply>;
+  /** Ask for JSON that fits the schema. `room` is about how many tokens the answer needs. Throw only for trouble that would hit every commit; otherwise return a `problem`. */
+  ask(model: string, system: string, prompt: string, schema: object, signal: AbortSignal, room?: number): Promise<Reply>;
+  /** Many requests at a lower price, answered whenever the service gets to them. */
+  batch?: {
+    /** The price compared with asking one at a time, such as 0.5. */
+    price: number;
+    /** Send them, each with a short key of letters and digits, and return an id to collect the answers with. */
+    submit(model: string, system: string, requests: { key: string; prompt: string }[], schema: object): Promise<string>;
+    /** The answers, or null if it isn't finished. Leaves out any that were never answered. */
+    collect(id: string, model: string): Promise<Map<string, Reply> | null>;
+    cancel(id: string): Promise<unknown>;
+  };
 }
 export interface Reply { json?: unknown; problem?: string; cost?: number }
 
@@ -45,16 +55,16 @@ export function ollama(url = ollamaUrl()): Provider {
       const rank = (n: string) => { const i = [/qwen.*coder/i, /qwen|gemma|gpt-oss|mistral|devstral/i, /llama|phi/i].findIndex((r) => r.test(n)); return i < 0 ? 9 : i; };
       return usable.sort((a, b) => rank(a) - rank(b));
     },
-    async ask(model, system, prompt, schema, signal) {
+    async ask(model, system, prompt, schema, signal, room = 200) {
       const r = await fetch(new URL("/api/chat", url), {
         method: "POST", signal,
         body: JSON.stringify({
-          model, stream: false, format: schema, options: { temperature: 0, num_ctx: 4096, num_predict: 200 },
+          model, stream: false, format: schema, options: { temperature: 0, num_ctx: room > 200 ? 8192 : 4096, num_predict: room },
           messages: [{ role: "system", content: system }, { role: "user", content: prompt }],
         }),
       }).catch((e) => { throw signal.aborted ? e : down(); });
       const body: any = await r.json();
-      if (!r.ok) throw new Error(`Ollama: ${body.error ?? r.status}`);
+      if (!r.ok) throw new Error(/out of memory|requires more system memory/i.test(body.error ?? "") ? "The model needs more memory than is free. Close other programs that use the graphics card, or pick a smaller model." : `Ollama: ${String(body.error ?? r.status).split("\n")[0].slice(0, 200)}`);
       try { return { json: JSON.parse(body.message.content) }; } catch { return { problem: "The model's answer was cut off." }; }
     },
   };

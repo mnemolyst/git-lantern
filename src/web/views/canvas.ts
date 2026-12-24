@@ -8,6 +8,8 @@ export function canvasView<D>(stage: HTMLElement, env: Env, impl: {
   hit?(x: number, y: number): Target | null;
   move?(x: number, y: number, e: MouseEvent): void;
   leave?(): void;
+  /** Where the items are, so Shift+drag can pick the ones in a box. */
+  spots?(): { id: string; x: number; y: number }[];
 }): View & { redraw(): void } {
   const canvas = h("canvas");
   stage.append(canvas);
@@ -29,7 +31,26 @@ export function canvasView<D>(stage: HTMLElement, env: Env, impl: {
     impl.move?.(...at(e), e);
   });
   canvas.addEventListener("pointerleave", () => { env.untip(); impl.leave?.(); });
-  canvas.addEventListener("click", (e) => { const t = hit(e); if (impl.hit) env.select(t?.id ? t : null); });
+  let boxed = false;
+  if (impl.spots) canvas.addEventListener("pointerdown", (e) => {
+    if (!e.shiftKey || e.button) return;
+    e.preventDefault(); canvas.setPointerCapture(e.pointerId); env.untip();
+    const [x0, y0] = at(e), frame = h("div", { class: "box" });
+    let end = [x0, y0];
+    stage.append(frame);
+    const mv = (m: PointerEvent) => { const [x, y] = (end = [...at(m)]); Object.assign(frame.style, { left: `${Math.min(x, x0)}px`, top: `${Math.min(y, y0)}px`, width: `${Math.abs(x - x0)}px`, height: `${Math.abs(y - y0)}px` }); };
+    const up = () => {
+      canvas.removeEventListener("pointermove", mv); canvas.removeEventListener("pointerup", up); canvas.removeEventListener("pointercancel", up);
+      frame.remove();
+      const [x, y] = end;
+      if (Math.hypot(x - x0, y - y0) < 5) return;
+      boxed = true;
+      const inside = impl.spots!().filter((s) => s.id && s.x >= Math.min(x, x0) && s.x <= Math.max(x, x0) && s.y >= Math.min(y, y0) && s.y <= Math.max(y, y0));
+      env.pick([...new Set(inside.map((s) => s.id))]);
+    };
+    canvas.addEventListener("pointermove", mv); canvas.addEventListener("pointerup", up); canvas.addEventListener("pointercancel", up);
+  });
+  canvas.addEventListener("click", (e) => { if (boxed) { boxed = false; return; } const t = hit(e); if (t?.id && (e.ctrlKey || e.metaKey)) env.pick([t.id], true); else if (impl.hit) env.select(t?.id ? t : null); });
   canvas.addEventListener("dblclick", (e) => { const t = hit(e); if (t?.id) env.focus(t.id); });
   canvas.addEventListener("contextmenu", (e) => { const t = hit(e); if (t?.id) env.menu(e, t); });
   return {

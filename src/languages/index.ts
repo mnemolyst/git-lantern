@@ -21,7 +21,11 @@ export interface Language {
 const field = (n: Node) => n.childForFieldName("name")?.text ?? null;
 
 const cName = (n: Node): string | null => {
-  if (n.type !== "function_definition") return n.childForFieldName("body") ? field(n) : null;
+  if (n.type !== "function_definition") {
+    if (!n.childForFieldName("body")) return null;
+    // `typedef struct { ... } name;`
+    return field(n) ?? (n.parent?.type === "type_definition" ? n.parent.childForFieldName("declarator")?.text ?? null : null);
+  }
   let d = n.childForFieldName("declarator");
   while (d && d.type !== "function_declarator") d = d.childForFieldName("declarator") ?? d.namedChildren.find((c) => c?.type.endsWith("declarator")) ?? null;
   return d?.childForFieldName("declarator")?.text.replace(/\s+/g, " ") ?? null;
@@ -42,10 +46,10 @@ const jsFunctions = ["function_declaration", "generator_function_declaration", "
 const jsBranches = ["if_statement", "for_statement", "for_in_statement", "while_statement", "do_statement", "switch_case", "ternary_expression", "catch_clause"];
 
 export const languages: Language[] = [
-  { id: "c", version: 1, extensions: ["c"], wasm: "tree-sitter-c/tree-sitter-c.wasm",
+  { id: "c", version: 2, extensions: ["c"], wasm: "tree-sitter-c/tree-sitter-c.wasm",
     functions: ["function_definition"], classes: ["struct_specifier"], branches: cBranches, name: cName },
   // .h goes to the C++ grammar, which also reads nearly all C headers.
-  { id: "cpp", version: 1, extensions: ["cpp", "cc", "cxx", "hpp", "hh", "hxx", "h", "ino"], wasm: "tree-sitter-cpp/tree-sitter-cpp.wasm",
+  { id: "cpp", version: 2, extensions: ["cpp", "cc", "cxx", "hpp", "hh", "hxx", "h", "ino"], wasm: "tree-sitter-cpp/tree-sitter-cpp.wasm",
     functions: ["function_definition"], classes: ["class_specifier", "struct_specifier"], branches: cBranches, name: cName },
   { id: "python", version: 1, extensions: ["py"], wasm: "tree-sitter-python/tree-sitter-python.wasm",
     functions: ["function_definition"], classes: ["class_definition"],

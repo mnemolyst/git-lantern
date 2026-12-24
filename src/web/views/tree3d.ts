@@ -1,6 +1,6 @@
 import * as THREE from "three";
 import { type Scale, css, scaleFor } from "../color.ts";
-import { related, state } from "../state.ts";
+import { state } from "../state.ts";
 import { type TreeNode, circles, nest, rects } from "./layout.ts";
 import { label, sceneView } from "./scene.ts";
 import { describe } from "./tree2d.ts";
@@ -15,7 +15,7 @@ export function tree3d(stage: HTMLElement, env: Env) {
     const c = new THREE.Color(), dim = new THREE.Color(css("empty"));
     leaves.forEach(({ n }, i) => {
       c.set(scale.of(n.item!.color));
-      if (!related(n.id, n.label)) c.lerp(dim, 0.85);
+      if (!env.lit(n.id, n.label)) c.lerp(dim, 0.85);
       else if (state.selected?.id === n.id) c.offsetHSL(0, 0.1, 0.1);
       blocks.setColorAt(i, c);
     });

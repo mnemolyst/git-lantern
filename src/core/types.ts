@@ -57,4 +57,6 @@ export interface Sym {
   complexity: number;
   branches: number;
   params: number;
+  /** Fingerprint of the text, so the same code is recognised in other versions. */
+  hash: string;
 }

@@ -18,10 +18,12 @@ export default defineLens({
       if (!n.sym) continue;
       const all = ctx.repo.symbolHistory(n.fid).get(n.sym.name) ?? [];
       const base = all.findLast((x) => x.pos <= ctx.before);
+      const only = ctx.limits.commits;
       const steps = [...(base ? [base] : []), ...all.filter((x) => x.pos > ctx.before && x.pos <= ctx.pos)];
       if (steps.length - 1 < s.edits) continue;
       let up = 0, down = 0, gained = 0;
       for (let i = 1; i < steps.length; i++) {
+        if (only && !only.has(ctx.model.mainline[steps[i].pos])) continue;
         const d = steps[i].lines - steps[i - 1].lines;
         if (d > 0) up++; else if (d < 0) down++;
         if (steps[i].branches > steps[i - 1].branches) gained++;

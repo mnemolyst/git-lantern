@@ -1,6 +1,5 @@
 import * as THREE from "three";
 import { css } from "../color.ts";
-import { related } from "../state.ts";
 import { axisScale } from "./axis.ts";
 import { pointInfo } from "./points2d.ts";
 import { label, lineSet, sceneView } from "./scene.ts";
@@ -11,7 +10,7 @@ export function points3d(stage: HTMLElement, env: Env) {
   let d: Of<"points">, dots: THREE.InstancedMesh;
   const paint = () => {
     const on = new THREE.Color(css("accent")), off = new THREE.Color(css("empty"));
-    d.items.forEach((i, k) => dots.setColorAt(k, related(i.id, i.label) ? on : off));
+    d.items.forEach((i, k) => dots.setColorAt(k, env.lit(i.id, i.label) ? on : off));
     if (dots.instanceColor) dots.instanceColor.needsUpdate = true;
   };
   return sceneView<Of<"points">>(stage, env, {

@@ -35,7 +35,7 @@ export async function loadRegistry() {
       for (const m of toolMetrics(t)) metrics.set(m.id, m);
     } catch (e) { console.error(`Skipped the tool "${t.id}": ${(e as Error).message}`); tools.delete(t.id); }
   }
-  const get = (id: string) => { const m = metrics.get(id); if (!m) throw new Error(`Unknown metric "${id}"`); return m; };
+  const get = (id: string | Metric) => { if (typeof id !== "string") return id; const m = metrics.get(id); if (!m) throw new Error(`Unknown metric "${id}"`); return m; };
   const reader: MetricReader = {
     get,
     read(id, nodes, ctx, change = false) {

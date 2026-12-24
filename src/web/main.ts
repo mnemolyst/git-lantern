@@ -1,9 +1,9 @@
 import type { DockviewApi } from "dockview-core";
 import { createDockview, themeDark, themeLight } from "dockview-core/dist/dockview-core.js";
-import { h, popover } from "./dom.ts";
+import { h, menu, popover } from "./dom.ts";
 import { type Choice, choices, gallery, palette } from "./palette.ts";
 import { LensPanel, type PanelParams, paramsOf } from "./panel.ts";
-import { type RepoInfo, focusOn, on, post, set, state, store } from "./state.ts";
+import { type RepoInfo, commitAnswers, focusOn, on, post, reloadMetrics, set, state, store } from "./state.ts";
 import { timeline } from "./timeline.ts";
 
 const $ = (id: string) => document.getElementById(id)!;
@@ -76,7 +76,7 @@ async function main() {
   ($("filter") as HTMLInputElement).value = state.filter;
   crumbs();
 
-  const split = (id: string, direction: "right" | "below") => { open("New panel", {}, { referencePanel: id, direction }); };
+  const split = (id: string, direction: "right" | "below", params: PanelParams = {}) => { open("New panel", params, { referencePanel: id, direction }); };
   dock = createDockview($("dock"), { createComponent: () => new LensPanel(split), theme: themeOf() });
   const layout = store.get<any>("layout");
   try { if (layout) dock.fromJSON(layout); } catch { dock.clear(); }
@@ -84,12 +84,29 @@ async function main() {
   let saving = 0;
   dock.onDidLayoutChange(() => { clearTimeout(saving); saving = window.setTimeout(() => store.put("layout", dock.toJSON()), 300); });
 
+  const only = $("only") as HTMLSelectElement;
+  const showOnly = () => {
+    const list = commitAnswers();
+    only.hidden = !list.length;
+    only.replaceChildren(h("option", { value: "" }, "All commits"), ...list.map((q) => { const g = h("optgroup", { label: q.name }); g.append(...q.answers.map(([v, t]) => h("option", { value: JSON.stringify({ question: q.id, answer: v }) }, `Only: ${t}`))); return g; }));
+    only.value = state.only ? JSON.stringify(state.only) : "";
+    if (state.only && !only.value) { only.value = ""; set({ only: null }); }
+  };
+  only.onchange = () => set({ only: only.value ? JSON.parse(only.value) : null });
+  if (saved?.only) set({ only: saved.only });
+  showOnly();
+  const forget = () => {
+    const seen = new Map(state.repo.metrics.filter((m) => m.question).map((m) => [m.id.replace(/-n$/, ""), m.description]));
+    menu({ x: innerWidth / 2 - 150, y: innerHeight / 4 }, "Questions", seen.size ? [...seen].map(([id, name]) => [name, async () => { await post("/api/forget", { question: id }); await reloadMetrics(); }]) : [["No questions have been asked yet", () => {}]]);
+  };
+
   let saveView = 0;
   on((c) => {
     if (c.has("scope")) crumbs();
+    if (c.has("repo") || c.has("only")) showOnly();
     if (c.has("filter")) ($("filter") as HTMLInputElement).value = state.filter;
     clearTimeout(saveView);
-    saveView = window.setTimeout(() => store.put("view", { window: state.window, filter: state.filter, theme: state.theme }), 300);
+    saveView = window.setTimeout(() => store.put("view", { window: state.window, filter: state.filter, only: state.only, theme: state.theme }), 300);
   });
   const flip = () => {
     const theme = state.theme === "dark" ? "light" : "dark";
@@ -98,7 +115,7 @@ async function main() {
     dock.updateOptions({ theme: themeOf() });
   };
   const find = () => palette(add, [["Whole repository", () => focusOn("repo")], ["Clear the filter", () => set({ filter: "" })], ["Reset the layout", defaultLayout],
-    ["Stop sending this repository to Claude", async () => { await post("/api/allow", { provider: "anthropic", allow: false }); set({ filter: state.filter }); }], ["Switch light or dark", flip]]);
+    ["Stop sending this repository to Claude", async () => { await post("/api/allow", { provider: "anthropic", allow: false }); set({ filter: state.filter }); }], ["Remove a question from the lists", forget], ["Switch light or dark", flip]]);
   $("theme").onclick = flip;
   $("find").onclick = find;
   $("add").onclick = () => { const close = popover(h("div", { class: "pop sheet", role: "dialog", "aria-label": "Add a lens" }, gallery((c) => { close(); add(c); }))); };

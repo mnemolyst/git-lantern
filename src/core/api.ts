@@ -1,4 +1,5 @@
 /** The things you can add to git-lantern: metrics and lenses, plus outside tools. See docs/adding-a-lens.md. */
+import type { Question } from "../llm/asker.ts";
 import type { Ctx, Node } from "./repo.ts";
 export type { Ctx, Node, NodeEdit } from "./repo.ts";
 export { eachRun } from "./repo.ts";
@@ -18,6 +19,10 @@ export interface Metric {
   needsSymbols?: boolean;
   /** Comes from an outside tool, which has to be run first. */
   tool?: string;
+  /** Comes from a model's answers, which have to be asked for first. */
+  question?: Question;
+  /** How several files or functions make one number, for drawing it over time. Default: sum. */
+  total?: "sum" | "mean" | "max";
   compute(node: Node, ctx: Ctx): Value;
   /** For categories: a fixed order, so each keeps its color. */
   categories?(ctx: Ctx): string[];
@@ -74,8 +79,8 @@ export interface Lens {
   /** The question this lens answers, in plain words. Shown in the gallery. */
   question: string;
   category: "Shape" | "People" | "Time" | "Risk" | "Relations" | "Code" | "Ask";
-  /** Decides which renderers draw it. Tree, series, points and graph each have 2D and 3D. */
-  shape: Shape["shape"];
+  /** Decides which renderers draw it. A list if the settings or the focus decide. All but table, code and text have 2D and 3D. */
+  shape: Shape["shape"] | Shape["shape"][];
   /** Ignore the focus and always look at the whole repository. */
   wholeRepo?: boolean;
   needsSymbols?: boolean;
@@ -83,15 +88,17 @@ export interface Lens {
   /** Ready-made variations, listed alongside the lens. */
   presets?: { name: string; question: string; settings: Settings }[];
   compute(ctx: Ctx, settings: Settings, metrics: MetricReader): Shape | Promise<Shape>;
+  /** The versions it will show, if that's more than the files and functions at the window's end. Questions are asked about these. */
+  versions?(ctx: Ctx, settings: Settings): Node[];
   /** Start or stop slow work, when the user asks for it. compute() must never start it by itself; it reports on it through `job`. */
   run?(ctx: Ctx, settings: Settings, on: boolean): Promise<void>;
 }
 export const defineLens = (l: Lens) => l;
 
 export interface MetricReader {
-  get(id: string): Metric;
+  get(id: string | Metric): Metric;
   /** Values for these nodes. `change` compares with the start of the window (or the window before it). */
-  read(id: string, nodes: Node[], ctx: Ctx, change?: boolean): Value[];
+  read(id: string | Metric, nodes: Node[], ctx: Ctx, change?: boolean): Value[];
 }
 
 /** Slow work behind a lens: shown as a line with a Run or Stop button. */
@@ -106,7 +113,9 @@ export interface Axis { label: string; type: Metric["type"]; unit?: string; chan
 export interface Item { id: string; name: string; label: string; path: string[] }
 export type Shape = { note?: string; job?: Job } & (
   | { shape: "tree"; items: (Item & { size: number; color: Value; height: number | null })[]; layout: string; size: Axis; color: Axis; height: Axis }
-  | { shape: "series"; x: number[]; keys: string[]; values: number[][]; unit: string; ordered?: boolean }
+  | { shape: "series"; x: number[]; keys: string[]; values: number[][]; unit: string; ordered?: boolean;
+      /** What an ordered series counts, for its legend. Default: Written. */ label?: string;
+      /** False draws lines, for things that can't be added up. */ stacked?: boolean }
   | { shape: "points"; items: (Item & { x: number; y: number; z: number; size: number })[]; x: Axis; y: Axis; z: Axis; size: Axis; log: boolean }
   | { shape: "graph"; nodes: (Item & { size: number; group: string })[]; links: { source: string; target: string; weight: number; label: string }[] }
   | { shape: "table"; columns: { key: string; label: string; type: "text" | "number" | "time" | "spark" }[]; rows: Record<string, any>[] }

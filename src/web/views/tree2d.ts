@@ -1,7 +1,7 @@
 import type { HierarchyCircularNode, HierarchyRectangularNode } from "d3-hierarchy";
 import { type Scale, css, inkOn, scaleFor } from "../color.ts";
 import { show } from "../format.ts";
-import { related, state } from "../state.ts";
+import { state } from "../state.ts";
 import { canvasView, fit } from "./canvas.ts";
 import { type TreeNode, circles, nest, rects } from "./layout.ts";
 import type { Env, Of, Target } from "./view.ts";
@@ -28,7 +28,7 @@ export function tree2d(stage: HTMLElement, env: Env) {
         g.fillText("Nothing to show here in this window", w / 2, h / 2); g.textAlign = "left";
         return;
       }
-      const alpha = (n: TreeNode) => (related(n.id, n.label) ? 1 : 0.25);
+      const alpha = (n: TreeNode) => (env.lit(n.id, n.label) ? 1 : 0.25);
       if (data.layout === "bubble") {
         discs = circles(root, w, h).descendants();
         for (const n of discs) {
@@ -69,6 +69,7 @@ export function tree2d(stage: HTMLElement, env: Env) {
       }
       g.globalAlpha = 1;
     },
+    spots: () => [...boxes.filter((b) => b.data.item).map((b) => ({ id: b.data.id, x: (b.x0 + b.x1) / 2, y: (b.y0 + b.y1) / 2 })), ...discs.filter((c) => c.data.item).map((c) => ({ id: c.data.id, x: c.x, y: c.y }))],
     hit(x, y) {
       // Later entries are deeper, so search from the end.
       const n = boxes.findLast((b) => x >= b.x0 && x <= b.x1 && y >= b.y0 && y <= b.y1) ?? discs.findLast((c) => (x - c.x) ** 2 + (y - c.y) ** 2 <= c.r ** 2);

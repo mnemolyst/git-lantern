@@ -42,6 +42,11 @@ kbd { font: 11px system-ui, sans-serif; color: var(--muted); margin-left: 4px; }
 .bar button[aria-pressed="true"] { color: var(--text); border-color: var(--line); background: var(--hover); }
 .stage { flex: 1; min-height: 0; position: relative; overflow: hidden; }
 .stage > canvas { display: block; position: absolute; inset: 0; }
+.stage > .box { position: absolute; border: 1px solid var(--accent); background: var(--accent-soft); pointer-events: none; }
+.bar button.chip { color: var(--text); border-color: var(--accent); }
+.gallery p { margin: 0 0 12px; font-weight: 600; }
+#only { max-width: 220px; }
+#timeline select { padding: 1px 4px; font-size: 12px; max-width: 220px; }
 .stage.busy { opacity: .55; transition: opacity .2s .25s; }
 .job { display: flex; align-items: center; gap: 8px; padding: 3px 10px; font-size: 12px; }
 .job button { padding: 2px 10px; font-size: 12px; }
@@ -54,10 +59,14 @@ kbd { font: 11px system-ui, sans-serif; color: var(--muted); margin-left: 4px; }
 .gallery { height: 100%; overflow: auto; padding: 12px; background: var(--surface); }
 .gallery h3 { font-size: 12px; font-weight: 600; margin: 14px 0 6px; color: var(--muted); }
 .gallery h3:first-child { margin-top: 0; }
-.gallery .cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 7px; }
-.gallery .cards button { text-align: left; white-space: normal; padding: 9px 11px; display: block; }
-.gallery .cards b { display: block; font-weight: 600; }
-.gallery .cards span { color: var(--muted); font-size: 12px; }
+.gallery .cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 9px; align-items: start; }
+.gallery .lens { border: 1px solid var(--line); border-radius: 7px; overflow: hidden; }
+.gallery .main { display: block; width: 100%; text-align: left; white-space: normal; padding: 9px 11px; border: 0; border-radius: 0; }
+.gallery b { display: block; font-weight: 600; }
+.gallery .main span { color: var(--muted); font-size: 12px; }
+.gallery .variations { display: flex; flex-wrap: wrap; gap: 5px; align-items: center; padding: 7px 11px 9px; border-top: 1px solid var(--line); background: var(--bg); }
+.gallery .variations small { color: var(--muted); width: 100%; }
+.gallery .variations button { padding: 2px 8px; font-size: 12px; white-space: normal; text-align: left; }
 
 .scroll { position: absolute; inset: 0; overflow: auto; }
 table { border-collapse: collapse; width: 100%; font-size: 12px; }

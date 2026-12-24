@@ -1,6 +1,6 @@
 import { css } from "../color.ts";
 import { show } from "../format.ts";
-import { related, state } from "../state.ts";
+import { state } from "../state.ts";
 import { axisScale } from "./axis.ts";
 import { canvasView, fit } from "./canvas.ts";
 import type { Env, Of, Target } from "./view.ts";
@@ -30,14 +30,14 @@ export function points2d(stage: HTMLElement, env: Env) {
       const most = Math.max(1, ...d.items.map((i) => i.size));
       dots = d.items.map((i) => ({ i, x: L + X.at(i.x) * pw, y: T + (1 - Y.at(i.y)) * ph, r: 4 + 12 * Math.sqrt(Math.max(0, i.size) / most) }));
       for (const p of dots) {
-        const on = related(p.i.id, p.i.label);
+        const on = env.lit(p.i.id, p.i.label);
         g.beginPath(); g.arc(p.x, p.y, p.r, 0, 7);
         g.globalAlpha = on ? 0.75 : 0.12; g.fillStyle = css("accent"); g.fill();
         g.globalAlpha = 1; g.lineWidth = 1.5; g.strokeStyle = state.selected && on ? css("text") : css("surface"); g.stroke();
       }
       // Name the ones furthest toward the top right, skipping any that would collide.
       const placed: [number, number, number][] = [];
-      const score = (p: (typeof dots)[number]) => X.at(p.i.x) + Y.at(p.i.y) + (state.selected && related(p.i.id, p.i.label) ? 9 : 0);
+      const score = (p: (typeof dots)[number]) => X.at(p.i.x) + Y.at(p.i.y) + (state.selected && env.lit(p.i.id, p.i.label) ? 9 : 0);
       g.textBaseline = "middle"; g.lineWidth = 3; g.strokeStyle = css("surface"); g.fillStyle = css("text");
       for (const p of [...dots].sort((a, b) => score(b) - score(a)).slice(0, 25)) {
         if (placed.length >= 8) break;
@@ -49,6 +49,7 @@ export function points2d(stage: HTMLElement, env: Env) {
       }
       g.lineWidth = 1;
     },
+    spots: () => dots.map((p) => ({ id: p.i.id, x: p.x, y: p.y })),
     hit(x, y) {
       const p = dots.findLast((p) => (x - p.x) ** 2 + (y - p.y) ** 2 <= Math.max(8, p.r + 2) ** 2);
       return p ? pointInfo(d, p.i) : null;

@@ -19,7 +19,9 @@ function parserFor(lang: Language): Promise<Parser> {
   return p;
 }
 
-export const symbolKey = (blob: string, lang: Language) => `${blob}:${lang.id}:${lang.version}`;
+/** Bump when Sym changes, so cached results are thrown away. */
+const FORMAT = 2;
+export const symbolKey = (blob: string, lang: Language) => `${blob}:${lang.id}:${lang.version}:${FORMAT}`;
 
 /** Find the functions and classes in a source file. */
 export async function parseSymbols(text: string, lang: Language): Promise<Sym[]> {
@@ -46,7 +48,7 @@ export async function parseSymbols(text: string, lang: Language): Promise<Sym[]>
         seen.set(base, n);
         const sym: Sym = {
           name: n > 1 ? `${base}#${n}` : base, kind: isFn ? "function" : "class",
-          start: node.startPosition.row, end: node.endPosition.row + 1, complexity: 1, branches: 0, params: isFn ? countParams(node) : 0,
+          start: node.startPosition.row, end: node.endPosition.row + 1, complexity: 1, branches: 0, params: isFn ? countParams(node) : 0, hash: Bun.hash(node.text).toString(36),
         };
         out.push(sym);
         open.push({ depth, sym });

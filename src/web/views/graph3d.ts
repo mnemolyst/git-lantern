@@ -1,6 +1,6 @@
 import * as THREE from "three";
 import { css } from "../color.ts";
-import { related, state } from "../state.ts";
+import { state } from "../state.ts";
 import { type Placed, settle } from "./force.ts";
 import { drop, label, lineSet, sceneView } from "./scene.ts";
 import type { Env, Of } from "./view.ts";
@@ -10,7 +10,7 @@ export function graph3d(stage: HTMLElement, env: Env) {
   const at = (p: { x: number; y: number; z: number }) => new THREE.Vector3(p.x, p.y, p.z);
   const name = (p: Placed, keep = false) => { const s = label(p.n.name, 11, undefined, [0.5, 0]); s.position.copy(at(p)).y += p.r * 0.7 + 1; s.userData.keep = keep; return s; };
   const paint = () => {
-    const on = (p: Placed) => related(p.n.id, p.n.label);
+    const on = (p: Placed) => env.lit(p.n.id, p.n.label);
     const mine = state.selected ? G.edges.filter((e) => on(e.a) || on(e.b)) : [];
     const lit = new Set([...G.nodes.filter(on), ...mine.flatMap((e) => [e.a, e.b])]);
     const c = new THREE.Color(), off = new THREE.Color(css("empty"));

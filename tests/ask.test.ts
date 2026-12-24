@@ -3,7 +3,7 @@ import { afterAll, beforeAll, expect, test } from "bun:test";
 import { indexRepo } from "../src/core/indexer.ts";
 import { loadRegistry } from "../src/core/registry.ts";
 import { Ctx, Repo } from "../src/core/repo.ts";
-import { Asker, type Question, describeCommit } from "../src/llm/asker.ts";
+import { Asker, type Question, commitSubject, describeCommit } from "../src/llm/asker.ts";
 import { type Provider, ollama, ollamaUrl } from "../src/llm/provider.ts";
 import { lines, makeRepo } from "./helpers.ts";
 
@@ -23,40 +23,41 @@ function fake(reply: (prompt: string) => unknown = (p) => ({ reason: "r", value:
   const provider: Provider = { id: "fake", destination: "a test", models: async () => ["m"], ask: async (_m, _s, prompt) => { seen.push(prompt); return { json: reply(prompt) }; } };
   return { provider, seen };
 }
+const about = (x: Question) => repo.model.commits.map((c) => commitSubject(r.root, c, x.detail));
 const settled = async (a: Asker, question = q) => { while (a.status(question).running) await Bun.sleep(2); };
 
 test("asks each commit once and remembers across restarts", async () => {
   const db = new Database(":memory:"), one = fake(), a = new Asker(r.root, [one.provider], db);
-  a.start(q, repo.model.commits); await settled(a);
+  a.start(q, about(q)); await settled(a);
   expect(repo.model.commits.map((c) => a.answers(q).get(c.sha)!.value)).toEqual(["no", "yes", "no"]);
   const two = fake(), b = new Asker(r.root, [two.provider], db);
   expect(b.answers(q).size).toBe(3);
   expect(b.status(q).msEach).not.toBeNull();
-  b.start(q, repo.model.commits); await settled(b);
+  b.start(q, about(q)); await settled(b);
   expect(two.seen).toHaveLength(0);
   expect(b.answers({ ...q, prompt: "Something else?" }).size).toBe(0);
   expect(b.answers({ ...q, model: "other" }).size).toBe(0);
 });
 test("stopping keeps what was answered", async () => {
   const f = fake(), a: Asker = new Asker(r.root, [{ ...f.provider, ask: async (...x) => { a.stop(q); return f.provider.ask(...x); } }], new Database(":memory:"));
-  a.start(q, repo.model.commits); await settled(a); await Bun.sleep(30);
+  a.start(q, about(q)); await settled(a); await Bun.sleep(30);
   expect(f.seen).toHaveLength(1);
   expect(a.status(q).running).toBe(false);
 });
 test("reports a failure and stops, and can be tried again", async () => {
   let broken = true;
   const f = fake(() => { if (broken) throw new Error("model fell over"); return { reason: "", value: "no" }; }), a = new Asker(r.root, [f.provider], new Database(":memory:"));
-  a.start(q, repo.model.commits); await settled(a);
+  a.start(q, about(q)); await settled(a);
   expect(a.status(q).error).toBe("model fell over");
   expect(a.answers(q).size).toBe(0);
   broken = false;
-  a.start(q, repo.model.commits); await settled(a);
+  a.start(q, about(q)); await settled(a);
   expect(a.status(q).error).toBeNull();
   expect(a.answers(q).size).toBe(3);
 });
 test("records unusable answers without inventing a value", async () => {
   const f = fake(() => ({ reason: "hm", value: 99 })), a = new Asker(r.root, [f.provider], new Database(":memory:")), s: Question = { ...q, kind: "score" };
-  a.start(s, repo.model.commits.slice(0, 1)); await settled(a, s);
+  a.start(s, about(s).slice(0, 1)); await settled(a, s);
   expect([...a.answers(s).values()]).toEqual([{ value: null, reason: "hm" }]);
 });
 

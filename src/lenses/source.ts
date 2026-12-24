@@ -1,4 +1,4 @@
-import { defineLens } from "../core/api.ts";
+import { defineLens, eachRun } from "../core/api.ts";
 
 const MAX_LINES = 5000;
 
@@ -22,7 +22,7 @@ export default defineLens({
     const lines = (await repo.source(state)).split("\n").slice(start, end);
     const owners: number[] = [];
     const commits: Record<number, any> = {};
-    ctx.eachLine(ctx.pos, (c, k) => {
+    eachRun(state.runs, start, end, (c, k) => {
       const x = model.commits[c];
       commits[c] = { sha: x.sha.slice(0, 8), author: model.authors[x.author].name, time: x.time, subject: x.subject };
       for (let i = 0; i < k && owners.length < MAX_LINES; i++) owners.push(c);

@@ -14,7 +14,7 @@ export default [
     compute: (n, ctx) => ctx.edits(n).reduce((s, e) => s + e.added + e.deleted, 0) }),
   defineMetric({ id: "commits", name: "Commits", description: "How many commits changed it.", kind: "activity", type: "number", unit: "commits",
     compute: (n, ctx) => ctx.edits(n).length }),
-  defineMetric({ id: "contributors", name: "Contributors", description: "How many people changed it.", kind: "activity", type: "number", unit: "people",
+  defineMetric({ id: "contributors", name: "Contributors", description: "How many people changed it.", kind: "activity", type: "number", total: "max", unit: "people",
     compute: (n, ctx) => new Set(ctx.edits(n).map((e) => e.author)).size }),
   defineMetric({ id: "last-changed", name: "Last changed", description: "When it was last touched, up to the end of the window.", kind: "state", type: "time",
     compute: (n, ctx) => ctx.allEdits(n).findLast((e) => e.time <= ctx.window.to)?.time ?? null }),
@@ -32,13 +32,13 @@ export default [
       const top = [...by].sort((a, b) => b[1] - a[1])[0];
       return top ? ctx.model.authors[top[0]].name : null;
     }, categories: authorNames }),
-  defineMetric({ id: "age", name: "Average line age", description: "How long ago the average surviving line was written.", kind: "state", type: "number", unit: "days",
+  defineMetric({ id: "age", name: "Average line age", description: "How long ago the average surviving line was written.", kind: "state", type: "number", total: "mean", unit: "days",
     compute: (n, ctx) => {
       let sum = 0, k = 0;
       ctx.owners(n, (c, m) => { sum += Math.max(0, ctx.window.to - ctx.model.commits[c].time) * m; k += m; });
       return k ? Math.round(sum / k / DAY) : null;
     } }),
-  defineMetric({ id: "orphaned", name: "Orphaned lines", description: "Share of lines whose author made no commits in the 90 days before the window's end.", kind: "state", type: "number", unit: "%",
+  defineMetric({ id: "orphaned", name: "Orphaned lines", description: "Share of lines whose author made no commits in the 90 days before the window's end.", kind: "state", type: "number", total: "mean", unit: "%",
     compute: (n, ctx) => {
       const { commits } = ctx.model;
       let gone = 0, all = 0;

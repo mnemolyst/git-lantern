@@ -1,6 +1,8 @@
 import { h, popover } from "./dom.ts";
 import { type RepoInfo, focusOn, post, state } from "./state.ts";
 
+/** Understanding first, digging after. */
+const ORDER = ["Structure", "Shape", "Time", "Ask", "Risk", "Relations", "People", "Code"];
 export interface Choice { lens: string; title: string; question: string; category: string; settings: Record<string, any> }
 
 /** Every lens and preset, from one list, for both the gallery and the palette. */
@@ -9,10 +11,14 @@ export const choices = (repo: RepoInfo): Choice[] => repo.lenses.flatMap((l) => 
   ...(l.presets ?? []).map((p) => ({ lens: l.id, title: p.name, question: p.question, category: l.category, settings: p.settings })),
 ]);
 
-export function gallery(pick: (c: Choice) => void): HTMLElement {
-  const groups = Map.groupBy(choices(state.repo), (c) => c.category);
-  const el = h("div", { class: "gallery" });
-  for (const [cat, list] of groups) el.append(h("h3", {}, cat), h("div", { class: "cards" }, ...list.map((c) => h("button", { onclick: () => pick(c) }, h("b", {}, c.title), h("span", {}, c.question)))));
+/** One card per lens. Its ready-made variations sit inside the card, since they're the same lens with other settings. */
+export function gallery(pick: (c: Choice) => void, title?: string): HTMLElement {
+  const lenses = Map.groupBy(choices(state.repo), (c) => c.lens), groups = new Map([...Map.groupBy([...lenses.values()], (l) => l[0].category)].sort(([a], [b]) => ORDER.indexOf(a) - ORDER.indexOf(b)));
+  const card = ([base, ...rest]: Choice[]) => h("section", { class: "lens" },
+    h("button", { class: "main", onclick: () => pick(base) }, h("b", {}, base.title), h("span", {}, base.question)),
+    rest.length > 0 && h("div", { class: "variations", role: "group", "aria-label": `Variations of ${base.title}` }, h("small", {}, "Or start with"), ...rest.map((c) => h("button", { title: c.question, onclick: () => pick(c) }, c.title))));
+  const el = h("div", { class: "gallery" }, title && h("p", {}, title));
+  for (const [cat, list] of groups) el.append(h("h3", {}, cat), h("div", { class: "cards" }, ...list.map(card)));
   return el;
 }
 

@@ -26,7 +26,7 @@ export function settle(d: G, dims: 2 | 3) {
   const legend = [...groups.slice(0, 7).map((g, i) => h("span", {}, h("i", { style: { background: category(i) } }), g)), ...(groups.length > 7 ? [h("span", {}, h("i", { style: { background: css("muted") } }), "Other folders")] : [])];
   const info = (p: Placed): Target => {
     const mine = edges.filter((e) => e.a === p || e.b === p).sort((x, y) => y.weight - x.weight);
-    return { id: p.n.id, label: p.n.label, title: p.n.label, lines: [`Changed in ${p.n.size} commits`, ...mine.slice(0, 5).map((e) => `${(e.a === p ? e.b : e.a).n.name}: ${e.label}`), ...(mine.length > 5 ? [`and ${mine.length - 5} more`] : [])] };
+    return { id: p.n.id, label: p.n.label, linked: mine.map((e) => (e.a === p ? e.b : e.a).n.id), title: p.n.label, lines: [`Changed in ${p.n.size} commits`, ...mine.slice(0, 5).map((e) => `${(e.a === p ? e.b : e.a).n.name}: ${e.label}`), ...(mine.length > 5 ? [`and ${mine.length - 5} more`] : [])] };
   };
   return { nodes, edges, legend, info };
 }

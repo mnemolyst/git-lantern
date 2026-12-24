@@ -1,12 +1,5 @@
 import type { Ctx } from "../core/api.ts";
-
-/** Evenly spaced moments across the window, for drawing change over time. */
-export function samples(ctx: Ctx, n = 80): number[] {
-  const from = Math.max(ctx.window.from, ctx.model.posTime[0]);
-  const { to } = ctx.window;
-  return to <= from ? [to] : Array.from({ length: n }, (_, i) => Math.round(from + ((to - from) * i) / (n - 1)));
-}
-
+export { samples } from "../core/overtime.ts";
 /** Count the scope's lines at each moment, split by a property of the commit that wrote them. */
 export function linesOverTime(ctx: Ctx, x: number[], keyOf: (commit: number) => number): Map<number, number[]> {
   const out = new Map<number, number[]>();

@@ -301,7 +301,7 @@ export function toolMetrics(tool: Tool): Metric[] {
   return Object.entries(tool.metrics).map(([key, m], i) => {
     const rule = m.rule === undefined ? null : new RegExp(m.rule);
     return {
-      id: `${tool.id}-${key}`, name: `${m.name} (${tool.name})`, description: m.description, kind: "state", type: "number", unit: m.unit, tool: tool.id,
+      id: `${tool.id}-${key}`, name: `${m.name} (${tool.name})`, description: m.description, kind: "state", type: "number", unit: m.unit, tool: tool.id, total: m.combine,
       compute(n, ctx) {
         const all = ctx.repo.tools?.readings(tool.id, n.state);
         if (!all) return null;

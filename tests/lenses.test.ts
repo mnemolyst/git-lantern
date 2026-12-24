@@ -82,7 +82,7 @@ test("every lens and preset runs at every scope, detail and window", async () =>
     const s = { ...Object.fromEntries(Object.entries(lens.settings ?? {}).map(([k, v]) => [k, v.default])), ...preset };
     for (const w of windows) for (const scope of scopes) for (const g of ["auto", "file", "class", "function"] as Granularity[]) {
       const out = await lens.compute(new Ctx(repo, w, scope, g), s, reg.reader);
-      expect(out.shape).toBe(lens.shape);
+      expect([lens.shape].flat()).toContain(out.shape);
       expect(JSON.stringify(out)).not.toContain("undefined");
     }
   }

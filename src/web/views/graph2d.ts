@@ -1,5 +1,5 @@
 import { css } from "../color.ts";
-import { related, state } from "../state.ts";
+import { state } from "../state.ts";
 import { canvasView, fit } from "./canvas.ts";
 import { type Placed, settle } from "./force.ts";
 import type { Env, Of } from "./view.ts";
@@ -17,7 +17,7 @@ export function graph2d(stage: HTMLElement, env: Env) {
       const k = Math.min(1.6, (w - 90) / Math.max(1, x1 - x0), (h - 60) / Math.max(1, y1 - y0));
       const X = (x: number) => w / 2 + (x - (x0 + x1) / 2) * k, Y = (y: number) => h / 2 + (y - (y0 + y1) / 2) * k;
       const s = Math.max(0.45, Math.min(1, k));
-      const on = (p: Placed) => related(p.n.id, p.n.label);
+      const on = (p: Placed) => env.lit(p.n.id, p.n.label);
       // With something selected, its direct partners stay lit too.
       const lit = new Set(G.nodes.filter(on));
       if (state.selected) for (const e of G.edges) { if (on(e.a)) lit.add(e.b); if (on(e.b)) lit.add(e.a); }
@@ -50,6 +50,7 @@ export function graph2d(stage: HTMLElement, env: Env) {
       }
       g.lineWidth = 1;
     },
+    spots: () => drawn.map((n) => ({ id: n.p.n.id, x: n.x, y: n.y })),
     hit(x, y) { const n = drawn.findLast((n) => (x - n.x) ** 2 + (y - n.y) ** 2 <= Math.max(8, n.r + 2) ** 2); return n ? G.info(n.p) : null; },
   });
 }

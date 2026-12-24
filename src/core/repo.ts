@@ -200,6 +200,39 @@ export function parseScope(repo: Repo, id: string, pos: number): Scope {
   return { kind, id, label: `${path} › ${m[2]}`, fid: f.id, sym: m[2] };
 }
 
+/** Narrows what a lens sees, on top of its focus. */
+export interface Limits {
+  /** Only these files, folders, classes and functions, by id. */
+  among?: string[];
+  /** Only the work of these commits: their edits, and the lines they wrote. */
+  commits?: Set<number>;
+}
+class Among {
+  private files = new Set<number>();
+  private dirs: string[] = [];
+  readonly syms = new Map<number, Set<string>>();
+  constructor(ids: string[]) {
+    for (const id of ids) {
+      if (id.startsWith("d:")) { this.dirs.push(id.slice(2) + "/"); continue; }
+      const m = /^f(\d+)(?::([\s\S]+))?$/.exec(id);
+      if (!m) continue;
+      if (!m[2]) { this.files.add(+m[1]); continue; }
+      const s = this.syms.get(+m[1]);
+      if (s) s.add(m[2]); else this.syms.set(+m[1], new Set([m[2]]));
+    }
+  }
+  /** True if there are only classes and functions here. */
+  get inside() { return !this.files.size && !this.dirs.length && this.syms.size > 0; }
+  whole(fid: number, path: string) { return this.files.has(fid) || this.dirs.some((d) => path.startsWith(d)); }
+  any(fid: number, path: string) { return this.whole(fid, path) || this.syms.has(fid); }
+  /** Whether a class or function was named, or sits in something that was. */
+  sym(fid: number, path: string, name: string) {
+    if (this.whole(fid, path)) return true;
+    for (const s of this.syms.get(fid) ?? []) if (name === s || name.startsWith(s + "::")) return true;
+    return false;
+  }
+}
+
 /** What a lens or metric is asked to look at. */
 export class Ctx {
   readonly pos: number;
@@ -207,22 +240,25 @@ export class Ctx {
   readonly before: number;
   readonly scope: Scope;
   private match: (p: string) => boolean;
-  private editMemo = new Map<string, NodeEdit[]>();
+  private among: Among | null;
 
-  constructor(readonly repo: Repo, readonly window: Window, scopeId = "repo", readonly granularity: Granularity = "auto", readonly filter = "") {
+  constructor(readonly repo: Repo, readonly window: Window, scopeId = "repo", readonly granularity: Granularity = "auto", readonly filter = "", readonly limits: Limits = {}, private editMemo = new Map<string, NodeEdit[]>()) {
     this.pos = repo.posAt(window.to);
     this.before = repo.posAt(window.from - 1);
     this.scope = parseScope(repo, scopeId, this.pos);
     this.match = pathFilter(filter);
+    this.among = limits.among ? new Among(limits.among) : null;
   }
+  private inScope(fid: number, path: string) { return (!this.scope.dir || path.startsWith(this.scope.dir)) && this.match(path) && (!this.among || this.among.any(fid, path)); }
+  private counts(commit: number) { return !this.limits.commits || this.limits.commits.has(commit); }
 
   get model() { return this.repo.model; }
 
   /** The same question asked of a different stretch of time. */
-  at(window: Window) { return new Ctx(this.repo, window, this.scope.id, this.granularity, this.filter); }
+  at(window: Window) { return new Ctx(this.repo, window, this.scope.id, this.granularity, this.filter, this.limits, this.editMemo); }
 
   /** The same question at another level of detail. */
-  by(granularity: Granularity) { return new Ctx(this.repo, this.window, this.scope.id, granularity, this.filter); }
+  by(granularity: Granularity) { return new Ctx(this.repo, this.window, this.scope.id, granularity, this.filter, this.limits, this.editMemo); }
 
   /**
    * Files or symbols in scope. "auto" shows files, or the functions inside a
@@ -233,15 +269,19 @@ export class Ctx {
     const { scope } = this;
     const files = scope.fid !== undefined
       ? [this.repo.stateAt(scope.fid, pos)].filter((s) => s !== null).map((state) => ({ fid: scope.fid!, state }))
-      : this.repo.snapshot(pos).filter(({ state }) => (!scope.dir || state.path.startsWith(scope.dir)) && this.match(state.path));
+      : this.repo.snapshot(pos).filter(({ fid, state }) => this.inScope(fid, state.path));
+    const picked = this.among && scope.fid === undefined ? this.among : null;
     const want = this.granularity === "auto" ? (scope.fid === undefined ? "file" : "function") : this.granularity;
+    // Handed only classes and functions: show exactly those, whichever kind they are.
+    if (picked?.inside && this.granularity === "auto")
+      return files.flatMap(({ fid, state }) => this.repo.symbols(state).filter((s) => picked.syms.get(fid)?.has(s.name)).map((s) => symNode(fid, state, s)));
     if (want === "file" && !scope.sym) return files.map(({ fid, state }) => fileNode(fid, state));
     const out: Node[] = [];
     for (const { fid, state } of files) {
       const syms = this.repo.symbols(state);
       const owner = scope.sym ? syms.find((s) => s.name === scope.sym) : undefined;
       if (scope.sym && !owner) continue;
-      const inside = syms.filter((s) => s.kind === want && (!owner || (s.start >= owner.start && s.end <= owner.end) || s.name.startsWith(owner.name + "::")));
+      const inside = syms.filter((s) => s.kind === want && (!picked || picked.sym(fid, state.path, s.name)) && (!owner || (s.start >= owner.start && s.end <= owner.end) || s.name.startsWith(owner.name + "::")));
       const alone = owner && !inside.some((s) => s !== owner);
       for (const s of alone ? syms.filter((s) => s.kind === owner.kind) : inside) out.push(symNode(fid, state, s));
     }
@@ -251,11 +291,18 @@ export class Ctx {
   }
 
   /** The whole scope as line owners, without double-counting nested symbols. */
-  eachLine(pos: number, f: (commit: number, count: number) => void) {
-    const { scope } = this;
+  eachLine(pos: number, each: (commit: number, count: number) => void) {
+    const { scope } = this, f = (c: number, k: number) => { if (this.counts(c)) each(c, k); };
     if (scope.fid === undefined) {
-      for (const { state } of this.repo.snapshot(pos))
-        if ((!scope.dir || state.path.startsWith(scope.dir)) && this.match(state.path)) eachRun(state.runs, 0, state.lines, f);
+      for (const { fid, state } of this.repo.snapshot(pos)) {
+        if (!this.inScope(fid, state.path)) continue;
+        if (!this.among || this.among.whole(fid, state.path)) { eachRun(state.runs, 0, state.lines, f); continue; }
+        let end = 0;
+        for (const s of this.repo.symbols(state).filter((s) => this.among!.syms.get(fid)!.has(s.name)).sort((a, b) => a.start - b.start)) {
+          eachRun(state.runs, Math.max(end, s.start), s.end, f);
+          end = Math.max(end, s.end);
+        }
+      }
       return;
     }
     const state = this.repo.stateAt(scope.fid, pos);
@@ -267,7 +314,7 @@ export class Ctx {
 
   /** Who wrote each line of a node. */
   owners(n: Node, f: (commit: number, count: number) => void) {
-    eachRun(n.state.runs, n.sym?.start ?? 0, n.sym?.end ?? n.state.lines, f);
+    eachRun(n.state.runs, n.sym?.start ?? 0, n.sym?.end ?? n.state.lines, (c, k) => { if (this.counts(c)) f(c, k); });
   }
 
   /** Every change to a node, ever. Files count each commit; symbols count each mainline step. */
@@ -281,6 +328,7 @@ export class Ctx {
           return { commit: c.id, time: c.time, author: c.author, added: s.added, deleted: s.deleted };
         })
       : this.model.files[n.fid].edits.map((x) => ({ ...x, time: commits[x.commit].time, author: commits[x.commit].author }));
+    if (this.limits.commits) e = e.filter((x) => this.counts(x.commit));
     this.editMemo.set(n.id, e);
     return e;
   }
@@ -296,7 +344,7 @@ export class Ctx {
     if (scope.fid !== undefined) return [model.files[scope.fid]];
     return model.files.filter((f) => {
       const last = f.states.findLast((s) => s.blob) ?? f.states[0];
-      return last && (!scope.dir || last.path.startsWith(scope.dir)) && this.match(last.path);
+      return last && this.inScope(f.id, last.path);
     });
   }
 
@@ -306,7 +354,11 @@ export class Ctx {
     if (scope.sym) return this.allEdits({ id: scope.id, fid: scope.fid!, sym: { name: scope.sym } });
     const sum = new Map<number, NodeEdit>();
     for (const f of this.files()) {
-      for (const e of f.edits) {
+      const path = (f.states.findLast((s) => s.blob) ?? f.states[0]).path;
+      const edits = scope.fid !== undefined || !this.among || this.among.whole(f.id, path) ? f.edits
+        : [...this.among.syms.get(f.id)!].flatMap((name) => this.allEdits({ id: `f${f.id}:${name}`, fid: f.id, sym: { name } }));
+      for (const e of edits) {
+        if (!this.counts(e.commit)) continue;
         const c = model.commits[e.commit];
         const s = sum.get(e.commit) ?? { commit: c.id, time: c.time, author: c.author, added: 0, deleted: 0 };
         s.added += e.added; s.deleted += e.deleted;

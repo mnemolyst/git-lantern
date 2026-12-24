@@ -1,9 +1,12 @@
 import { SymbolCache, answersDb, loadModel, toolsDb } from "../core/cache.ts";
 import { loadRegistry } from "../core/registry.ts";
-import { Ctx, Repo, suggestFilter } from "../core/repo.ts";
+import { Ctx, Repo, parseScope, suggestFilter } from "../core/repo.ts";
 import type { Lens } from "../core/api.ts";
 import { ToolRunner, givesFindings } from "../core/tools.ts";
-import { Asker } from "../llm/asker.ts";
+import { overTime, samples } from "../core/overtime.ts";
+import { commitSubjects, jobFor, runFor } from "../lenses/_ask.ts";
+import { Asker, type Question, questionId } from "../llm/asker.ts";
+import { codeSubject, questionMetrics, readable } from "../llm/metrics.ts";
 import { claude } from "../llm/claude.ts";
 import { type Provider, ollama } from "../llm/provider.ts";
 import index from "../web/index.html";
@@ -19,6 +22,9 @@ export async function serve(root: string, head: string, port: number, log: (s: s
     const model = await loadModel(root, head, (d, t) => { status = { phase: "Reading history", done: t ? d / t : 0 }; });
     const r = new Repo(model, new SymbolCache());
     r.ask = new Asker(root, providers, answersDb());
+    const learn = (q: Question) => { for (const m of questionMetrics(q)) registry.metrics.set(m.id, m); };
+    r.ask.asked().forEach(learn);
+    r.ask.onAsk = learn;
     r.tools = new ToolRunner(root, registry.tools, toolsDb());
     repo = r;
     log(`${model.commits.length} commits, ${model.files.length} files, ${model.authors.length} ${model.authors.length === 1 ? "author" : "authors"}`);
@@ -40,7 +46,16 @@ export async function serve(root: string, head: string, port: number, log: (s: s
     try { return json(await h(req, repo)); }
     catch (e) { log(`${url.pathname}: ${(e as Error).stack}`); return json({ error: (e as Error).message }, 500); }
   };
-  const ctxOf = (r: Repo, b: any) => new Ctx(r, b.window, b.scope, b.granularity, b.filter);
+  /** Commits a model answered a certain way, for "only bug fixes" and the like. */
+  const commitsBy = (r: Repo, only: { question: string; answer: string }): Set<number> | undefined => {
+    const q = registry.metrics.get(only.question)?.question;
+    if (!q) return undefined;
+    const answers = r.ask!.answers(q), [, op, n] = /^(>=|<=)(\d+)$/.exec(only.answer) ?? [];
+    const fits = (v: unknown) => (op ? v !== null && (op === ">=" ? Number(v) >= Number(n) : Number(v) <= Number(n)) : String(v) === only.answer);
+    return new Set(r.model.commits.filter((c) => { const a = answers.get(c.sha); return a && fits(a.value); }).map((c) => c.id));
+  };
+  const ctxOf = (r: Repo, b: any) => new Ctx(r, b.window, b.scope, b.granularity, b.filter, { among: b.among, commits: b.only ? commitsBy(r, b.only) : undefined });
+  const describe = () => [...registry.metrics.values()].map(({ compute, categories, ...m }) => m);
 
   /** The lens named in the URL, and its settings with defaults filled in. */
   const lensRequest = async (req: Request) => {
@@ -56,6 +71,14 @@ export async function serve(root: string, head: string, port: number, log: (s: s
   const toolsFor = (r: Repo, lens: Lens, settings: Record<string, any>) => [...new Set(Object.entries(lens.settings ?? {}).flatMap(([k, v]) =>
     v.type === "metric" ? [registry.metrics.get(settings[k])?.tool] : v.type === "tool" ? [r.tools!.findingsTool(settings[k])] : []).filter((t) => t !== undefined))];
 
+  /** Questions whose answers a panel is about to use as a metric, and what they'd be asked about. */
+  const questionsFor = (lens: Lens, settings: Record<string, any>, ctx: Ctx) => {
+    const found = new Map(Object.entries(lens.settings ?? {}).flatMap(([k, v]) => { const q = v.type === "metric" ? registry.metrics.get(settings[k])?.question : undefined; return q ? [[questionId(q), q] as const] : []; }));
+    return [...found.values()].map((q) => q.about === "code"
+      ? { q, noun: "version", subjects: (lens.versions?.(ctx, settings) ?? ctx.nodes()).filter(readable).map((n) => codeSubject(ctx, n)) }
+      : { q, noun: "commit", subjects: commitSubjects(ctx, q.detail) });
+  };
+
   return Bun.serve({
     port, hostname: "127.0.0.1", idleTimeout: 60,
     development: process.env.GIT_LANTERN_DEV ? { hmr: true } : false,
@@ -66,10 +89,33 @@ export async function serve(root: string, head: string, port: number, log: (s: s
         name: r.model.name, id: Bun.hash(r.model.root).toString(36), shallow: r.model.shallow, filter: suggestFilter(r),
         commits: r.model.commits.map((c) => ({ id: c.id, time: c.time, author: c.author, subject: c.subject })),
         authors: r.model.authors.map((a) => a.name),
-        metrics: [...registry.metrics.values()].map(({ compute, categories, ...m }) => m),
+        metrics: describe(),
         tools: [...registry.tools.values()].map((t) => ({ id: t.id, name: t.name, findings: givesFindings(t) })),
         lenses: [...registry.lenses.values()].map(({ compute, run, ...l }) => ({ ...l, runs: !!run })),
       })),
+      "/api/metrics": guard(describe),
+      "/api/forget": { POST: guard(async (req, r) => {
+        const id = String(((await req.json()) as any).question);
+        r.ask!.forget(id);
+        registry.metrics.delete(id); registry.metrics.delete(`${id}-n`);
+        return { ok: true };
+      }) },
+      "/api/brief": { POST: guard(async (req, r) => {
+        const b: any = await req.json(), pos = r.posAt(b.window.to), ids = (b.ids as string[]).slice(0, 500);
+        const lines = ids.map((id) => {
+          const s = parseScope(r, id, pos), state = s.fid === undefined ? null : r.stateAt(s.fid, pos), y = s.sym && state ? r.symbols(state).find((y) => y.name === s.sym) : undefined;
+          return s.kind === "repo" ? "" : y ? `- ${state!.path}:${y.start + 1}-${y.end} (${y.kind} ${y.name})` : `- ${s.dir ?? s.label}`;
+        }).filter(Boolean);
+        const c = r.model.commits[r.model.mainline[Math.max(0, pos)]];
+        return { text: `${b.title ? `${b.title}\n\n` : ""}In ${r.model.name}, as of commit ${c.sha.slice(0, 12)}:\n${lines.join("\n")}\n` };
+      }) },
+      "/api/over": { POST: guard(async (req, r) => {
+        const b: any = await req.json(), metric = registry.metrics.get(String(b.metric));
+        if (!metric || metric.type !== "number") throw new Error("That can't be drawn on the timeline.");
+        if (metric.tool) await r.tools!.ready(metric.tool);
+        const ctx = ctxOf(r, b), out = await overTime(ctx, metric, registry.reader, samples(ctx, Math.max(2, Math.min(200, b.moments ?? 80))));
+        return { x: out.x, values: out.values[0] ?? out.x.map(() => 0), unit: out.unit };
+      }) },
       "/api/activity": { POST: guard(async (req, r) => {
         const ctx = ctxOf(r, await req.json());
         return { scope: ctx.scope, edits: ctx.scopeEdits().map((e) => [e.time, e.added, e.deleted, e.commit]) };
@@ -104,6 +150,7 @@ export async function serve(root: string, head: string, port: number, log: (s: s
         const ctx = ctxOf(r, { ...body, scope: lens.wholeRepo ? "repo" : body.scope }), tools = toolsFor(r, lens, settings);
         if (lens.run) await lens.run(ctx, settings, !!body.on);
         else if (tools.length) await r.tools!.run(ctx, tools, !!settings.change, !!body.on);
+        else if (questionsFor(lens, settings, ctx).length) for (const { q, subjects } of questionsFor(lens, settings, ctx)) await runFor(ctx, q, subjects, !!body.on);
         else throw new Error(`"${lens.name}" has nothing to run`);
         return { ok: true };
       }) },
@@ -115,6 +162,7 @@ export async function serve(root: string, head: string, port: number, log: (s: s
         for (const t of tools) await r.tools!.ready(t);
         const data = await lens.compute(ctx, settings, registry.reader);
         if (tools.length) data.job ??= await r.tools!.job(ctx, tools, !!settings.change);
+        if (!data.job) for (const { q, noun, subjects } of questionsFor(lens, settings, ctx)) { const job = await jobFor(ctx, q, subjects, noun); if (!data.job || job.running || (job.canRun && !data.job.running)) data.job = job; }
         return { ...data, partial: usesSymbols && !r.symbolsReady, progress: r.symbolProgress };
       }) },
     },

@@ -7,7 +7,11 @@ export interface Env {
   untip(): void;
   select(item: { id: string; label: string } | null): void;
   focus(id: string): void;
-  menu(e: MouseEvent, item: { id: string; label: string }): void;
+  /** Whether an item should stand out: it's selected or picked, or nothing is. */
+  lit(id: string, label: string): boolean;
+  /** Pick these results, to use in other panels. "add" adds or removes one. */
+  pick(ids: string[], add?: boolean): void;
+  menu(e: MouseEvent, item: { id: string; label: string; linked?: string[] }): void;
 }
 /** Draws one shape. update() then resize() are called on new data; select() when the highlight moves. */
 export interface View {
@@ -17,4 +21,5 @@ export interface View {
   destroy(): void;
 }
 export type Of<S extends Shape["shape"]> = Extract<Shape, { shape: S }>;
-export interface Target { id: string; label: string; title: string; lines: string[] }
+export interface Target { id: string; label: string; title: string; lines: string[];
+  /** Ids of what it's directly linked to. */ linked?: string[] }
