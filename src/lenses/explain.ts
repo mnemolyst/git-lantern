@@ -15,7 +15,7 @@ const READERS: Record<string, string> = {
 const TASKS: Record<string, string> = {
   code: "Explain what this code is for, how it works, and how it fits with the code around it. Say first why it exists.",
   place: "Explain what this part of the project is for, what its main pieces are, and how they work together. Say first what it's for.",
-  window: "Tell the story of what happened here during this period: the main lines of work, in order of importance, and what they changed for the people who use or work on it. Mention work that looks unfinished, if any. Group related commits rather than listing them.",
+  window: "Tell the story of what happened here during this period: the main lines of work, in order of importance, and what they changed for the people who use or work on it. All of these commits are finished and merged, so call something unfinished only if a message says so. Group related commits rather than listing them.",
 };
 
 interface Facts { title: string; subject: Subject; task: keyof typeof TASKS; shown: { heading: string; text: string }[]; links: { id: string; name: string; note: string }[] }

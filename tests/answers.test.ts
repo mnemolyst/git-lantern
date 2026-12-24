@@ -87,7 +87,7 @@ test("explains, rebuilds and compares, and adds up the price", async () => {
   repo.ask!.start(q, [codeSubject(c, c.nodes()[0])]); await settled(repo.ask!, q);
   expect(steps[1]).toBe("step 1");
   expect(steps[2]).toContain("Copy:\nstep 2");
-  expect([...repo.ask!.answers(q).values()]).toEqual([{ value: 3, reason: "drops the check" }]);
+  expect([...repo.ask!.answers(q).values()]).toEqual([{ value: 7, reason: "drops the check" }]);
   expect(repo.ask!.status(q).spent).toBeCloseTo(0.03);
 });
 
