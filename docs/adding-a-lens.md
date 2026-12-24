@@ -72,6 +72,29 @@ export default defineLens({
 
 `tests/lenses.test.ts` runs every lens against every kind of focus and window, so yours is covered as soon as it exists. Run `bun run test` and `bun run check`.
 
+## An outside tool
+
+If a program reads source files and prints results by line, describe it in `src/tools/`, or in `~/.config/git-lantern/tools/` as a plain object without `defineTool`. This is most of `src/tools/ruff.ts`:
+
+```ts
+import { defineTool } from "../core/api.ts";
+
+export default defineTool({
+  id: "ruff",
+  name: "ruff",
+  install: "Try: uv tool install ruff",
+  extensions: ["py", "pyi"],
+  command: ["ruff", "check", "--isolated", "--no-cache", "--ignore", "EXE001,EXE002,INP001,I001", "--output-format", "sarif", "{files}"],
+  read: { format: "sarif" },
+  metrics: { findings: { name: "Lint findings", description: "Problems found with ruff's standard rules." } },
+});
+```
+
+- `read` takes SARIF, which most linters can write, or CSV with column numbers (see `src/tools/lizard.ts`). For anything else, give a function that turns the output into `{ file, line, end, rule, message, values }`.
+- A metric counts findings, unless `value` names a column or a key in `values`. `combine` says how functions add up to a file.
+- Files are checked outside the repository. Still, tell the tool to ignore config files if it can: some search parent folders or your home folder, and some configs are programs. Turn off rules that need the rest of the project, such as import order, as `--ignore` does here.
+- Commands come only from these two folders, never from the repository being examined.
+
 ## A model service
 
 Implement `Provider` from `src/llm/provider.ts`; `src/llm/claude.ts` is an example. Add it to the list in `src/server/server.ts`, after Ollama. `destination` must say truthfully where code is sent, because the user sees it before pressing Run. Set `needsConsent` if code leaves the computer.

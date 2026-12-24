@@ -1,6 +1,8 @@
-import { SymbolCache, answersDb, loadModel } from "../core/cache.ts";
+import { SymbolCache, answersDb, loadModel, toolsDb } from "../core/cache.ts";
 import { loadRegistry } from "../core/registry.ts";
 import { Ctx, Repo, suggestFilter } from "../core/repo.ts";
+import type { Lens } from "../core/api.ts";
+import { ToolRunner, givesFindings } from "../core/tools.ts";
 import { Asker } from "../llm/asker.ts";
 import { claude } from "../llm/claude.ts";
 import { type Provider, ollama } from "../llm/provider.ts";
@@ -17,6 +19,7 @@ export async function serve(root: string, head: string, port: number, log: (s: s
     const model = await loadModel(root, head, (d, t) => { status = { phase: "Reading history", done: t ? d / t : 0 }; });
     const r = new Repo(model, new SymbolCache());
     r.ask = new Asker(root, providers, answersDb());
+    r.tools = new ToolRunner(root, registry.tools, toolsDb());
     repo = r;
     log(`${model.commits.length} commits, ${model.files.length} files, ${model.authors.length} ${model.authors.length === 1 ? "author" : "authors"}`);
     if (model.shallow) log("This is a shallow clone, so history is cut off. `git fetch --unshallow` gets the rest.");
@@ -49,6 +52,10 @@ export async function serve(root: string, head: string, port: number, log: (s: s
     return { lens, body, settings: { ...defaults, ...body.settings } as Record<string, any> };
   };
 
+  /** Outside tools whose results this lens is about to use. */
+  const toolsFor = (r: Repo, lens: Lens, settings: Record<string, any>) => [...new Set(Object.entries(lens.settings ?? {}).flatMap(([k, v]) =>
+    v.type === "metric" ? [registry.metrics.get(settings[k])?.tool] : v.type === "tool" ? [r.tools!.findingsTool(settings[k])] : []).filter((t) => t !== undefined))];
+
   return Bun.serve({
     port, hostname: "127.0.0.1", idleTimeout: 60,
     development: process.env.GIT_LANTERN_DEV ? { hmr: true } : false,
@@ -60,6 +67,7 @@ export async function serve(root: string, head: string, port: number, log: (s: s
         commits: r.model.commits.map((c) => ({ id: c.id, time: c.time, author: c.author, subject: c.subject })),
         authors: r.model.authors.map((a) => a.name),
         metrics: [...registry.metrics.values()].map(({ compute, categories, ...m }) => m),
+        tools: [...registry.tools.values()].map((t) => ({ id: t.id, name: t.name, findings: givesFindings(t) })),
         lenses: [...registry.lenses.values()].map(({ compute, run, ...l }) => ({ ...l, runs: !!run })),
       })),
       "/api/activity": { POST: guard(async (req, r) => {
@@ -93,15 +101,20 @@ export async function serve(root: string, head: string, port: number, log: (s: s
       }) },
       "/api/run/:id": { POST: guard(async (req, r) => {
         const { lens, body, settings } = await lensRequest(req);
-        if (!lens.run) throw new Error(`"${lens.name}" has nothing to run`);
-        await lens.run(ctxOf(r, body), settings, !!body.on);
+        const ctx = ctxOf(r, { ...body, scope: lens.wholeRepo ? "repo" : body.scope }), tools = toolsFor(r, lens, settings);
+        if (lens.run) await lens.run(ctx, settings, !!body.on);
+        else if (tools.length) await r.tools!.run(ctx, tools, !!settings.change, !!body.on);
+        else throw new Error(`"${lens.name}" has nothing to run`);
         return { ok: true };
       }) },
       "/api/lens/:id": { POST: guard(async (req, r) => {
         const { lens, body: b, settings } = await lensRequest(req);
         const usesSymbols = lens.needsSymbols || (b.granularity !== "file" && /:/.test(b.scope ?? "")) || ["function", "class"].includes(b.granularity)
           || Object.entries(lens.settings ?? {}).some(([k, v]) => v.type === "metric" && registry.metrics.get(settings[k])?.needsSymbols);
-        const data = await lens.compute(ctxOf(r, { ...b, scope: lens.wholeRepo ? "repo" : b.scope }), settings, registry.reader);
+        const ctx = ctxOf(r, { ...b, scope: lens.wholeRepo ? "repo" : b.scope }), tools = toolsFor(r, lens, settings);
+        for (const t of tools) await r.tools!.ready(t);
+        const data = await lens.compute(ctx, settings, registry.reader);
+        if (tools.length) data.job ??= await r.tools!.job(ctx, tools, !!settings.change);
         return { ...data, partial: usesSymbols && !r.symbolsReady, progress: r.symbolProgress };
       }) },
     },

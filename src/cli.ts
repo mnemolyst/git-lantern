@@ -31,6 +31,8 @@ for (let p = wanted ?? 4711; !server; p++) {
   try { server = await serve(root, head, p, (s) => console.log(`  ${s}`)); }
   catch (e: any) { if (e.code !== "EADDRINUSE" || wanted !== undefined || p > 4730) { console.error(e.message); process.exit(1); } }
 }
+// Exit properly, so temporary files are cleaned up.
+for (const s of ["SIGINT", "SIGTERM"] as const) process.on(s, () => process.exit(0));
 const url = `http://localhost:${server.port}`;
 console.log(`git-lantern: ${root}\n  ${url}   (Ctrl+C to stop)`);
 if (!args.values["no-open"]) {

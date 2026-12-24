@@ -1,12 +1,13 @@
 import { existsSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import type { Lens, Metric, MetricReader } from "./api.ts";
+import type { Lens, Metric, MetricReader, Tool } from "./api.ts";
+import { toolMetrics } from "./tools.ts";
 
 /**
- * Lenses and metrics are found by scanning folders, so adding one means adding
- * a file. Yours can live in ~/.config/git-lantern/{lenses,metrics}. We never
- * load code from the repository being examined.
+ * Lenses, metrics and tools are found by scanning folders, so adding one means adding
+ * a file. Yours can live in ~/.config/git-lantern/{lenses,metrics,tools}. We never
+ * load code or commands from the repository being examined.
  */
 export const userDir = join(process.env.XDG_CONFIG_HOME || join(homedir(), ".config"), "git-lantern");
 
@@ -27,6 +28,13 @@ async function scan<T extends { id: string }>(kind: string): Promise<Map<string,
 export async function loadRegistry() {
   const metrics = await scan<Metric>("metrics");
   const lenses = await scan<Lens>("lenses");
+  const tools = await scan<Tool>("tools");
+  for (const t of tools.values()) {
+    try {
+      if (!t.command?.includes("{files}")) throw new Error('its command needs "{files}"');
+      for (const m of toolMetrics(t)) metrics.set(m.id, m);
+    } catch (e) { console.error(`Skipped the tool "${t.id}": ${(e as Error).message}`); tools.delete(t.id); }
+  }
   const get = (id: string) => { const m = metrics.get(id); if (!m) throw new Error(`Unknown metric "${id}"`); return m; };
   const reader: MetricReader = {
     get,
@@ -44,5 +52,5 @@ export async function loadRegistry() {
       return nodes.map((n, i) => { const o = old.get(n.id); return Number(now[i] ?? 0) - Number(o ? (m.compute(o, start) ?? 0) : 0); });
     },
   };
-  return { metrics, lenses, reader };
+  return { metrics, lenses, tools, reader };
 }

@@ -24,9 +24,13 @@ export async function loadModel(root: string, head: string, progress: (d: number
 }
 
 /** Answers from models can take hours to collect, so they get a file of their own. */
-export function answersDb(): Database {
+export const answersDb = () => openDb("answers.sqlite");
+/** What outside tools said about file versions. */
+export const toolsDb = () => openDb("tools.sqlite");
+
+function openDb(name: string): Database {
   mkdirSync(cacheDir, { recursive: true });
-  const db = new Database(join(cacheDir, "answers.sqlite"));
+  const db = new Database(join(cacheDir, name));
   db.run("PRAGMA journal_mode = WAL");
   db.run("PRAGMA busy_timeout = 3000");
   return db;

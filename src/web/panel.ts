@@ -117,7 +117,7 @@ export class LensPanel implements IContentRenderer {
       this.refresh(150);
     };
     const act = (on: boolean) => send(`/api/run/${this.params.lens}`, { ...this.request(), on });
-    this.job.replaceChildren(h("span", {}, job.label), job.allow ? h("button", { onclick: () => send("/api/allow", { provider: job.allow, allow: true }) }, "Allow for this repository") : job.running ? h("button", { onclick: () => act(false) }, "Stop") : job.canRun ? h("button", { onclick: () => act(true) }, "Run") : "");
+    this.job.replaceChildren(h("span", {}, job.label), job.allow ? h("button", { onclick: () => send("/api/allow", { provider: job.allow, allow: true }) }, "Allow for this repository") : job.running ? h("button", { onclick: () => act(false) }, "Stop") : job.canRun ? h("button", { onclick: () => act(true) }, job.action ?? "Run") : "");
   }
 
   /** `quiet` is for checking on work in progress: nothing the user did, so nothing should flicker. */
@@ -217,7 +217,7 @@ export class LensPanel implements IContentRenderer {
           if (mine) s.selectedOptions[0].textContent = mine.label; });
         return row(f.label, s);
       }
-      const options = f.type === "select" ? f.options : Object.fromEntries(metrics.filter((m) => !f.numeric || m.type !== "category").map((m) => [m.id, m.name]));
+      const options = f.type === "tool" ? { "": "First available", ...Object.fromEntries(state.repo.tools.filter((t) => t.findings).map((t) => [t.id, t.name])) } : f.type === "select" ? f.options : Object.fromEntries(metrics.filter((m) => !f.numeric || m.type !== "category").map((m) => [m.id, m.name]));
       return row(f.label, select(v, options, (x) => put(k, x)));
     };
     const { pin } = this.params;

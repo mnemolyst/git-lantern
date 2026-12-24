@@ -3,7 +3,8 @@ import { SymbolCache } from "./cache.ts";
 import { git, readBlobs } from "./git.ts";
 import { parseSymbols, symbolKey } from "./symbols.ts";
 import type { Asker } from "../llm/asker.ts";
-import type { FileState, Model, Sym } from "./types.ts";
+import type { ToolRunner } from "./tools.ts";
+import type { FileHistory, FileState, Model, Sym } from "./types.ts";
 
 export interface Window { from: number; to: number }
 export type Granularity = "auto" | "file" | "function" | "class";
@@ -33,6 +34,8 @@ const MAX_PARSE_BYTES = 1_000_000;
 export class Repo {
   /** Set by the server; absent when no model can be asked. */
   ask?: Asker;
+  /** Set by the server; absent when no outside tools can be run. */
+  tools?: ToolRunner;
   symbolsReady = false;
   symbolProgress = 0;
   private syms = new Map<string, Sym[]>();
@@ -287,16 +290,22 @@ export class Ctx {
     return this.allEdits(n).filter((e) => e.time >= this.window.from && e.time <= this.window.to);
   }
 
+  /** Every file in scope that ever existed, by its last path. */
+  files(): FileHistory[] {
+    const { scope, model } = this;
+    if (scope.fid !== undefined) return [model.files[scope.fid]];
+    return model.files.filter((f) => {
+      const last = f.states.findLast((s) => s.blob) ?? f.states[0];
+      return last && (!scope.dir || last.path.startsWith(scope.dir)) && this.match(last.path);
+    });
+  }
+
   /** Changes to the scope as a whole, per commit, over all of history. */
   scopeEdits(): NodeEdit[] {
     const { scope, model } = this;
     if (scope.sym) return this.allEdits({ id: scope.id, fid: scope.fid!, sym: { name: scope.sym } });
     const sum = new Map<number, NodeEdit>();
-    for (const f of scope.fid !== undefined ? [model.files[scope.fid]] : model.files) {
-      if (scope.fid === undefined) {
-        const last = f.states.findLast((s) => s.blob) ?? f.states[0];
-        if (!last || (scope.dir && !last.path.startsWith(scope.dir)) || !this.match(last.path)) continue;
-      }
+    for (const f of this.files()) {
       for (const e of f.edits) {
         const c = model.commits[e.commit];
         const s = sum.get(e.commit) ?? { commit: c.id, time: c.time, author: c.author, added: 0, deleted: 0 };

@@ -1,4 +1,4 @@
-/** The two things you can add to git-lantern: metrics and lenses. See docs/adding-a-lens.md. */
+/** The things you can add to git-lantern: metrics and lenses, plus outside tools. See docs/adding-a-lens.md. */
 import type { Ctx, Node } from "./repo.ts";
 export type { Ctx, Node, NodeEdit } from "./repo.ts";
 export { eachRun } from "./repo.ts";
@@ -16,11 +16,45 @@ export interface Metric {
   unit?: string;
   /** Needs parsed functions and classes. */
   needsSymbols?: boolean;
+  /** Comes from an outside tool, which has to be run first. */
+  tool?: string;
   compute(node: Node, ctx: Ctx): Value;
   /** For categories: a fixed order, so each keeps its color. */
   categories?(ctx: Ctx): string[];
 }
 export const defineMetric = (m: Metric) => m;
+
+/** A program that reads source files and reports on lines. Each file version is checked once and remembered. */
+export interface Tool {
+  id: string;
+  name: string;
+  /** What to tell someone who doesn't have it. */
+  install: string;
+  /** Lower case, without the dot. */
+  extensions: string[];
+  /** Program and arguments. "{files}" becomes the paths to check. No shell is involved. */
+  command: string[];
+  /** Prints the version, so an upgrade starts afresh. Default: the program with --version. */
+  version?: string[];
+  /** How to read what it prints. CSV columns count from 0. A function can read anything else. */
+  read:
+    | { format: "sarif" }
+    | { format: "csv"; header?: boolean; file: number; line: number; end?: number; rule?: number; message?: number }
+    | ((output: string) => { file: string; line: number; end?: number; rule?: string; message?: string; values?: Record<string, number> }[]);
+  /** Reports problems worth listing. Assumed for SARIF, and for CSV with a message. */
+  findings?: boolean;
+  /** The numbers to take from it. */
+  metrics: Record<string, {
+    name: string; description: string; unit?: string;
+    /** CSV column, or key in `values`. Leave out to count findings. */
+    value?: number | string;
+    /** How several functions make up a file. Default: sum. */
+    combine?: "sum" | "max" | "mean";
+    /** Only count findings whose rule matches this regular expression. */
+    rule?: string;
+  }>;
+}
+export const defineTool = (t: Tool) => t;
 
 export type Setting =
   | { type: "metric"; label: string; default: string; numeric?: boolean; optional?: boolean }
@@ -29,7 +63,9 @@ export type Setting =
   | { type: "bool"; label: string; default: boolean }
   | { type: "text"; label: string; default: string }
   /** A model to ask. Empty means the first one available. */
-  | { type: "model"; label: string; default: string };
+  | { type: "model"; label: string; default: string }
+  /** A tool that gives findings. Empty means the first one. */
+  | { type: "tool"; label: string; default: string };
 type Settings = Record<string, any>;
 
 export interface Lens {
@@ -63,6 +99,8 @@ export interface Job {
   running: boolean; canRun: boolean; label: string;
   /** Shows an Allow button in place of Run: the id of a service that must be allowed first. */
   allow?: string;
+  /** What the button says. Default: Run. */
+  action?: string;
 }
 export interface Axis { label: string; type: Metric["type"]; unit?: string; change?: boolean; categories?: string[] }
 export interface Item { id: string; name: string; label: string; path: string[] }

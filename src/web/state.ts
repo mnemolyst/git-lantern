@@ -6,6 +6,7 @@ export interface RepoInfo {
   commits: { id: number; time: number; author: number; subject: string }[];
   authors: string[];
   metrics: Omit<Metric, "compute" | "categories">[];
+  tools: { id: string; name: string; findings: boolean }[];
   lenses: Omit<Lens, "compute" | "run">[];
 }
 

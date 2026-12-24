@@ -1,4 +1,5 @@
 import type { Ctx, Job, Setting } from "../core/api.ts";
+import { duration } from "../core/words.ts";
 import type { Question } from "../llm/asker.ts";
 
 export const askSettings = (prompt: string, kind: Question["kind"]): Record<string, Setting> => ({
@@ -59,10 +60,6 @@ export async function run(ctx: Ctx, s: Record<string, any>, on: boolean) {
 
 const SENT = { message: "commit messages", files: "commit messages and file names", diff: "commit messages, file names and code changes" };
 const dollars = (n: number) => (n < 0.01 ? "less than $0.01" : `$${n.toFixed(2)}`);
-function duration(ms: number) {
-  const s = ms / 1000;
-  return s < 90 ? `${Math.max(1, Math.round(s))} seconds` : s < 5400 ? `${Math.round(s / 60)} minutes` : `${(s / 3600).toFixed(1)} hours`;
-}
 
 /** "31 yes, 95 no" or "average 4.2". */
 export function summary(rows: { answer?: { value: number | string | null } }[], q: Question): string {

@@ -33,9 +33,19 @@ If data files would drown out the code, the filter starts with them left out. Cl
 
 ## Lenses so far
 
-Codebase map (treemap or bubbles; size, color and height from any metric), lines by author, code age strata, hotspots, compare any two metrics, change coupling, functions that only grow, commits, and source with line ages.
+Codebase map (treemap or bubbles; size, color and height from any metric), lines by author, code age strata, hotspots, compare any two metrics, change coupling, functions that only grow, linter findings, commits, and source with line ages.
 
 What's planned is in [docs/roadmap.md](docs/roadmap.md).
+
+## Using other tools
+
+Numbers from other programs work like any other metric: pick one for size, color, height or an axis. [lizard](https://github.com/terryyin/lizard) (complexity, in many languages) and [ruff](https://docs.astral.sh/ruff) (Python linting) are ready to use once installed. "Findings" lists what a linter said, with who wrote each line and when.
+
+- Nothing runs until you press Run. That checks the files shown; after that, "Check all history" fills in the rest of the timeline.
+- Every file version is checked once and remembered. Upgrading the tool starts afresh, so a new version doesn't look like a change in the code.
+- Files are checked one version at a time in a temporary folder, without the rest of the project or its linter config. Rules that need to see other files can be wrong.
+
+You can [add your own](docs/adding-a-lens.md#an-outside-tool).
 
 ## Asking a model
 
