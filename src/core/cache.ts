@@ -12,13 +12,15 @@ export const cacheDir = join(process.env.XDG_CACHE_HOME || join(homedir(), ".cac
 export async function loadModel(root: string, head: string, progress: (d: number, t: number) => void): Promise<Model> {
   mkdirSync(cacheDir, { recursive: true });
   const file = Bun.file(join(cacheDir, `${Bun.hash(root).toString(16)}.model`));
+  let old: Model | undefined;
   if (await file.exists()) {
     try {
       const m = deserialize(await file.arrayBuffer()) as Model;
       if (m.version === MODEL_VERSION && m.head === head && m.root === root) return m;
+      old = m;
     } catch { /* unreadable cache: rebuild it */ }
   }
-  const m = await indexRepo(root, progress);
+  const m = await indexRepo(root, progress, old);
   await Bun.write(file, serialize(m));
   return m;
 }

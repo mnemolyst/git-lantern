@@ -6,6 +6,8 @@ export interface Model {
   root: string;
   shallow: boolean;
   authors: { name: string; email: string }[];
+  /** Every name and email seen, and whose it is. Lets new commits be matched to known people. */
+  people: [string, number][];
   commits: Commit[];
   /** Commit ids along the first-parent line, oldest first. An index into this is a "pos". */
   mainline: number[];

@@ -2,7 +2,7 @@ import { basename } from "node:path";
 import { git, gitLines, unquote } from "./git.ts";
 import type { Commit, FileHistory, Model } from "./types.ts";
 
-export const MODEL_VERSION = 1;
+export const MODEL_VERSION = 2;
 
 interface Hunk { oldStart: number; oldCount: number; newStart: number; newCount: number }
 interface FileDiff { status: string; oldPath: string; newPath: string; mode: string; blob: string; hunks: Hunk[] }
@@ -16,16 +16,50 @@ interface Live { fid: number; lines: Int32Array }
  * file, it leaves behind the answer for every version on the mainline. Merges
  * take each line from whichever parent already had it, so merged work is
  * credited to its author and not to whoever pressed the merge button.
+ *
+ * Given an earlier model, only the commits since then are read. If history was
+ * rewritten or the new commits can't simply be added on, it starts again.
  */
-export async function indexRepo(root: string, progress: (done: number, total: number) => void = () => {}): Promise<Model> {
+export async function indexRepo(root: string, progress: (done: number, total: number) => void = () => {}, old?: Model): Promise<Model> {
   const head = (await git(root, ["rev-parse", "HEAD"])).trim();
   const shallow = (await git(root, ["rev-parse", "--is-shallow-repository"])).trim() === "true";
+  if (old) return (await addTo(old, root, head, shallow, progress)) ?? replay(root, head, shallow, progress);
+  return replay(root, head, shallow, progress);
+}
 
-  const commits: Commit[] = [];
-  const parents: number[][] = [];
-  const bySha = new Map<string, number>();
-  const people = new People();
-  const log = await git(root, ["log", "--topo-order", "--reverse", "--format=%H%x00%P%x00%aN%x00%aE%x00%ct%x00%s", head]);
+/** Continue from an earlier model, or return null if that isn't possible. */
+async function addTo(old: Model, root: string, head: string, shallow: boolean, progress: (done: number, total: number) => void): Promise<Model | null> {
+  if (old.version !== MODEL_VERSION || old.root !== root || old.shallow !== shallow) return null;
+  const range = `${old.head}..${head}`;
+  // The old mainline must still be the start of the new one, or every position in it would shift.
+  const line = await git(root, ["rev-list", "--first-parent", "--parents", range]).catch(() => null);
+  if (line === null) return null;
+  const last = line.trim().split("\n").pop()!;
+  if (head !== old.head && last.split(" ")[1] !== old.head) return null;
+  // A changed .mailmap renames people throughout history.
+  if (await git(root, ["diff", "--name-only", range, "--", ".mailmap"])) return null;
+  // Each new commit builds on trees we have to know: new ones, or any on the old mainline.
+  const known = new Map(old.mainline.map((c, pos) => [old.commits[c].sha, pos]));
+  const fresh = (await git(root, ["rev-list", "--parents", range])).split("\n").filter(Boolean).map((l) => l.split(" "));
+  const added = new Set(fresh.map((f) => f[0]));
+  const from = new Set<number>();
+  for (const [, ...ps] of fresh) for (const p of ps) {
+    if (added.has(p)) continue;
+    const pos = known.get(p);
+    if (pos === undefined) return null;
+    from.add(pos);
+  }
+  return replay(root, head, shallow, progress, { old, from, range });
+}
+
+async function replay(root: string, head: string, shallow: boolean, progress: (done: number, total: number) => void, onto?: { old: Model; from: Set<number>; range: string }): Promise<Model> {
+  const old = onto?.old;
+  const commits: Commit[] = old ? [...old.commits] : [];
+  const start = commits.length;
+  const parents: number[][] = commits.map(() => []);
+  const bySha = new Map<string, number>(commits.map((c) => [c.sha, c.id]));
+  const people = new People(old?.authors, old?.people);
+  const log = await git(root, ["log", "--topo-order", "--reverse", "--format=%H%x00%P%x00%aN%x00%aE%x00%ct%x00%s", onto?.range ?? head]);
   for (const line of log.split("\n")) {
     if (!line) continue;
     const [sha, ps, name, email, time, subject] = line.split("\0");
@@ -36,11 +70,12 @@ export async function indexRepo(root: string, progress: (done: number, total: nu
     commits.push({ id, sha, author: people.id(name, email), time: Number(time) * 1000, subject, merge: pp.length > 1, landed: -1 });
   }
 
-  const mainline: number[] = [];
-  for (let c: number | undefined = commits.length - 1; c !== undefined; c = parents[c][0]) mainline.push(c);
-  mainline.reverse();
-  const posTime: number[] = [];
+  const added: number[] = [];
+  for (let c: number | undefined = commits.length - 1; c !== undefined && c >= start; c = parents[c][0]) added.push(c);
+  const mainline = [...(old?.mainline ?? []), ...added.reverse()];
+  const posTime: number[] = [...(old?.posTime ?? [])];
   mainline.forEach((c, pos) => {
+    if (pos < posTime.length) return;
     posTime.push(Math.max(commits[c].time, posTime[pos - 1] ?? 0));
     const stack = [c];
     while (stack.length) {
@@ -53,21 +88,22 @@ export async function indexRepo(root: string, progress: (done: number, total: nu
   const posOf = new Map(mainline.map((c, pos) => [c, pos]));
 
   // One diff per (commit, parent) pair, in an order we control.
-  const pairs: [number, number][] = commits.flatMap((c) =>
+  const pairs: [number, number][] = commits.slice(start).flatMap((c) =>
     parents[c.id].length ? parents[c.id].map((p) => [c.id, p] as [number, number]) : [[c.id, -1] as [number, number]]);
   const stdin = pairs.map(([c, p]) => commits[c].sha + (p >= 0 ? " " + commits[p].sha : "")).join("\n") + "\n";
-  const diffs = readDiffs(gitLines(root, ["diff-tree", "--stdin", "--always", "--root", "-r", "--raw", "-p", "-U0", "-M",
+  const diffs = !pairs.length ? readDiffs(nothing()) : readDiffs(gitLines(root, ["diff-tree", "--stdin", "--always", "--root", "-r", "--raw", "-p", "-U0", "-M",
     "--no-abbrev", "--no-ext-diff", "--no-textconv", "--no-color"], stdin));
 
-  const files: FileHistory[] = [];
+  const files: FileHistory[] = old ? old.files.map((f) => ({ id: f.id, states: [...f.states], edits: [...f.edits] })) : [];
   const alias = new Map<number, number>();
   const canon = (f: number) => { while (alias.has(f)) f = alias.get(f)!; return f; };
   const trees = new Map<number, Map<string, Live>>();
   const pending = new Map<number, number>(); // children still needing this commit's tree
   for (const ps of parents) for (const p of ps) pending.set(p, (pending.get(p) ?? 0) + 1);
+  for (const pos of onto?.from ?? []) trees.set(mainline[pos], treeAt(files, pos));
 
-  for (const c of commits) {
-    if (c.id % 25 === 0) progress(c.id, commits.length);
+  for (const c of commits.slice(start)) {
+    if (c.id % 25 === 0) progress(c.id - start, commits.length - start);
     const ps = parents[c.id];
     const perParent: FileDiff[][] = [];
     for (let i = 0; i < Math.max(1, ps.length); i++) perParent.push((await diffs.next()).value!);
@@ -145,15 +181,31 @@ export async function indexRepo(root: string, progress: (done: number, total: nu
     f.edits.sort((a, b) => commits[a.commit].time - commits[b.commit].time);
   }
 
-  const blobs = [...new Set(files.flatMap((f) => f.states.map((s) => s.blob)).filter(Boolean))];
+  const newer = files.flatMap((f) => f.states.filter((s) => s.pos >= (old?.mainline.length ?? 0)));
+  const blobs = [...new Set(newer.map((s) => s.blob).filter(Boolean))];
   const sizes = new Map<string, number>();
   if (blobs.length) for (const l of (await git(root, ["cat-file", "--batch-check=%(objectname) %(objectsize)"], blobs.join("\n") + "\n")).split("\n")) {
     const [sha, size] = l.split(" ");
     if (sha) sizes.set(sha, Number(size) || 0);
   }
-  for (const f of files) for (const s of f.states) s.size = sizes.get(s.blob) ?? 0;
-  progress(commits.length, commits.length);
-  return { version: MODEL_VERSION, head, name: basename(root), root, shallow, authors: people.list, commits, mainline, posTime, files };
+  for (const s of newer) s.size = sizes.get(s.blob) ?? 0;
+  progress(1, 1);
+  return { version: MODEL_VERSION, head, name: basename(root), root, shallow, authors: people.list, people: people.keys, commits, mainline, posTime, files };
+}
+
+async function* nothing(): AsyncGenerator<string> {}
+
+/** The tree at a mainline position, rebuilt from what the model kept. */
+function treeAt(files: FileHistory[], pos: number): Map<string, Live> {
+  const tree = new Map<string, Live>();
+  for (const f of files) {
+    const s = f.states.findLast((s) => s.pos <= pos);
+    if (!s?.blob) continue;
+    const lines = new Int32Array(s.lines);
+    for (let i = 0, at = 0; i < s.runs.length; i += 2) { lines.fill(s.runs[i], at, at + s.runs[i + 1]); at += s.runs[i + 1]; }
+    tree.set(s.path, { fid: f.id, lines });
+  }
+  return tree;
 }
 
 /** Apply a zero-context diff to an array of line owners. */
@@ -217,8 +269,10 @@ const isFile = (d: FileDiff) => d.mode !== "160000"; // submodules have no lines
 
 /** Merges identities that share an email or a full name. Respects .mailmap via %aN/%aE. */
 class People {
-  list: { name: string; email: string }[] = [];
-  private byKey = new Map<string, number>();
+  list: { name: string; email: string }[];
+  private byKey: Map<string, number>;
+  constructor(list: { name: string; email: string }[] = [], keys: [string, number][] = []) { this.list = [...list]; this.byKey = new Map(keys); }
+  get keys() { return [...this.byKey]; }
   id(name: string, email: string): number {
     const keys = [`n:${name.toLowerCase()}`, `e:${email.toLowerCase()}`];
     let id = keys.map((k) => this.byKey.get(k)).find((x) => x !== undefined);

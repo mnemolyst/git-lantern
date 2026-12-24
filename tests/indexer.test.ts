@@ -51,3 +51,34 @@ test("records deletions and counts edits off the mainline", () => {
   expect(m.mainline.length).toBe(m.commits.length - 1);
 });
 test("unquotes git paths", () => { expect(unquote('"a\\tb \\303\\251\\""')).toBe('a\tb é"'); expect(unquote("plain")).toBe("plain"); });
+
+/** A model without the numbering, which depends on the order commits were read in. */
+export function plain(m: Model) {
+  const sha = (c: number) => m.commits[c].sha, who = (a: number) => m.authors[a].name;
+  return {
+    commits: m.commits.map((c) => [c.sha, who(c.author), c.time, c.landed, c.merge]).sort(), mainline: m.mainline.map(sha), posTime: m.posTime,
+    files: m.files.filter((f) => f.states.length || f.edits.length).map((f) => ({
+      states: f.states.map((s) => ({ ...s, runs: s.runs.map((x, i) => (i % 2 ? x : sha(x))) })),
+      edits: f.edits.map((e) => [sha(e.commit), e.added, e.deleted]).sort(),
+    })).map((f) => JSON.stringify(f)).sort(),
+  };
+}
+test("adding new commits gives the same result as starting again", async () => {
+  const want = plain(m);
+  for (const at of m.mainline.slice(0, -1)) {
+    await r.run(["checkout", "-q", "--detach", m.commits[at].sha]);
+    const old = await indexRepo(r.root), before = JSON.stringify(old);
+    await r.run(["checkout", "-q", "main"]);
+    let read = 0;
+    const next = await indexRepo(r.root, (_d, t) => { read = Math.max(read, t); }, old);
+    expect(plain(next)).toEqual(want);
+    expect(read).toBeLessThan(m.commits.length);
+    expect(JSON.stringify(old)).toBe(before);
+  }
+});
+test("starts again when history was rewritten", async () => {
+  await r.run(["checkout", "-q", "-b", "other", "main~2"]);
+  await r.commit("Bob", "a different ending", { "new.txt": lines("n") });
+  expect(plain(await indexRepo(r.root, undefined, m))).toEqual(plain(await indexRepo(r.root)));
+  await r.run(["checkout", "-q", "main"]);
+});
