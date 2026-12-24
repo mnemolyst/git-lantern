@@ -21,21 +21,32 @@ export function graph2d(stage: HTMLElement, env: Env) {
       // With something selected, its direct partners stay lit too.
       const lit = new Set(G.nodes.filter(on));
       if (state.selected) for (const e of G.edges) { if (on(e.a)) lit.add(e.b); if (on(e.b)) lit.add(e.a); }
-      g.strokeStyle = css("muted");
-      for (const e of G.edges) {
-        g.globalAlpha = !state.selected || on(e.a) || on(e.b) ? 0.25 + 0.5 * e.weight : 0.05;
+      const chosen = (e: (typeof G.edges)[number]) => !!state.selected && (on(e.a) || on(e.b));
+      // Chosen links last, so they lie on top.
+      for (const e of [...G.edges].sort((a, b) => Number(chosen(a)) - Number(chosen(b)))) {
+        g.strokeStyle = css(chosen(e) ? "accent" : "muted");
+        g.globalAlpha = chosen(e) ? 0.55 + 0.45 * e.weight : state.selected ? 0.08 : 0.25 + 0.5 * e.weight;
         g.lineWidth = 0.75 + 3 * e.weight; g.beginPath(); g.moveTo(X(e.a.x), Y(e.a.y)); g.lineTo(X(e.b.x), Y(e.b.y)); g.stroke();
       }
       drawn = G.nodes.map((p) => ({ p, x: X(p.x), y: Y(p.y), r: p.r * s }));
       for (const { p, x, y, r } of drawn) { g.globalAlpha = lit.has(p) ? 1 : 0.15; g.beginPath(); g.arc(x, y, r, 0, 7); g.fillStyle = p.color; g.fill(); g.lineWidth = 2; g.strokeStyle = css("surface"); g.stroke(); }
       g.globalAlpha = 1; g.font = "11px system-ui"; g.textAlign = "center"; g.textBaseline = "top"; g.lineWidth = 3; g.strokeStyle = css("surface"); g.fillStyle = css("text");
       const placed: number[][] = [];
-      for (const { p, x, y, r } of [...drawn].sort((a, b) => b.r - a.r)) {
+      const free = (x: number, y: number, tw: number) => !placed.some(([a, b, c]) => Math.abs(c - y) < 13 && x - tw < b && x + tw > a);
+      for (const { p, x, y, r } of [...drawn].sort((a, b) => Number(on(b.p)) - Number(on(a.p)) || b.r - a.r)) {
         if (!lit.has(p)) continue;
-        const t = fit(g, p.n.name, 150), tw = g.measureText(t).width / 2, ty = y + r + 2;
-        if (placed.some(([a, b, c]) => Math.abs(c - ty) < 13 && x - tw < b && x + tw > a)) continue;
-        placed.push([x - tw, x + tw, ty]);
-        g.strokeText(t, x, ty); g.fillText(t, x, ty);
+        const t = fit(g, p.n.name, 150), tw = g.measureText(t).width / 2;
+        let tx = x, ty = y + r + 2;
+        if (state.selected) {
+          // The other ends must all be named: look further out until there's room, and draw a line back.
+          const spots = [[x, ty], [x, y - r - 14], [x + r + tw + 4, y - 6], [x - r - tw - 4, y - 6]];
+          for (let d = 14; d < 130; d += 14) spots.push([x, y + r + 2 + d], [x, y - r - 14 - d], [x + r + tw + d, y - 6 + d], [x - r - tw - d, y - 6 - d]);
+          const spot = spots.map(([a, b]) => [Math.max(tw + 2, Math.min(w - tw - 2, a)), Math.max(2, Math.min(h - 14, b))]).find(([a, b]) => free(a, b, tw));
+          if (spot) [tx, ty] = spot;
+          if (Math.hypot(tx - x, ty + 6 - y) > r + tw + 16) { g.save(); g.lineWidth = 1; g.strokeStyle = css("muted"); g.beginPath(); g.moveTo(x, y); g.lineTo(tx, ty + 6); g.stroke(); g.restore(); }
+        } else if (!free(tx, ty, tw)) continue;
+        placed.push([tx - tw, tx + tw, ty]);
+        g.strokeText(t, tx, ty); g.fillText(t, tx, ty);
       }
       g.lineWidth = 1;
     },

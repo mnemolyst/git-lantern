@@ -37,16 +37,21 @@ export function sceneView<D>(stage: HTMLElement, env: Env, impl: {
   // Hide labels that would land on one already shown. Earlier labels win.
   const spot = new THREE.Vector3();
   const declutter = () => {
-    const W = stage.clientWidth, H = stage.clientHeight, taken: number[][] = [];
+    const W = stage.clientWidth, H = stage.clientHeight, taken: number[][] = [], keep: THREE.Sprite[] = [], rest: THREE.Sprite[] = [];
     camera.updateMatrixWorld();
-    world.traverse((o) => {
-      if (!(o instanceof THREE.Sprite)) return;
+    world.traverse((o) => { if (o instanceof THREE.Sprite) (o.userData.keep ? keep : rest).push(o); });
+    for (const o of [...keep, ...rest]) {
       spot.copy(o.position).project(camera);
-      const h = o.userData.px, w = h * o.userData.aspect;
-      const x = ((spot.x + 1) / 2) * W - o.center.x * w, y = ((1 - spot.y) / 2) * H - (1 - o.center.y) * h;
-      o.visible = !taken.some(([a, b, c, d]) => x < c && x + w > a && y < d && y + h > b);
-      if (o.visible) taken.push([x, y, x + w, y + h]);
-    });
+      const h = o.userData.px, w = h * o.userData.aspect, y0 = (o.userData.y0 ??= o.center.y);
+      const clash = (y: number) => taken.some(([a, b, c, d]) => x < c && x + w > a && y < d && y + h > b);
+      const x = ((spot.x + 1) / 2) * W - o.center.x * w, y = ((1 - spot.y) / 2) * H - (1 - y0) * h;
+      // Labels that must stay move up or down to where there's room.
+      const tries = o.userData.keep ? [0, 1, -1, 2, -2, 3, -3, 4, -4, 5, -5, 6, -6] : [0];
+      const shift = tries.find((k) => !clash(y - k * h * 0.8));
+      o.visible = shift !== undefined || !!o.userData.keep;
+      o.center.y = y0 - (shift ?? 0) * 0.8;
+      if (o.visible) { const at = y - (shift ?? 0) * h * 0.8; taken.push([x, at, x + w, at + h]); }
+    }
   };
   let queued = 0, framed = false;
   const render = () => { queued ||= requestAnimationFrame(() => { queued = 0; declutter(); renderer.render(scene, camera); }); };
@@ -70,7 +75,7 @@ export function sceneView<D>(stage: HTMLElement, env: Env, impl: {
   canvas.addEventListener("contextmenu", (e) => { const t = hit(e); if (t?.id) env.menu(e, t); });
 
   const clear = () => {
-    world.traverse((o: any) => { o.geometry?.dispose(); for (const m of [o.material].flat()) { m?.map?.dispose(); m?.dispose(); } if (o instanceof THREE.InstancedMesh) o.dispose(); });
+    drop(world);
     scene.remove(world);
   };
   return {
@@ -92,10 +97,13 @@ export function sceneView<D>(stage: HTMLElement, env: Env, impl: {
       render();
     },
     resize(w, h) { sizeLabels(); renderer.setSize(w, h); camera.aspect = w / h; camera.updateProjectionMatrix(); render(); },
-    select() { impl.select?.(); render(); },
+    select() { impl.select?.(); sizeLabels(); render(); },
     destroy() { cancelAnimationFrame(queued); clear(); controls.dispose(); renderer.dispose(); renderer.forceContextLoss(); canvas.remove(); },
   };
 }
+
+/** Free what an object holds on the graphics card. */
+export const drop = (root: THREE.Object3D) => root.traverse((o: any) => { o.geometry?.dispose(); for (const m of [o.material].flat()) { m?.map?.dispose(); m?.dispose(); } if (o instanceof THREE.InstancedMesh) o.dispose(); });
 
 /**
  * Text that always faces the viewer and stays `size` pixels tall at any zoom.
