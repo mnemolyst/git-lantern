@@ -21,6 +21,8 @@ export default defineMetric({
 });
 ```
 
+`total` says how files or functions add up when a metric is drawn over time: `"sum"` (the default), `"mean"` or `"max"`.
+
 `kind` also decides what "change" means: `state` compares the window's end with its start, `activity` compares the window with the one before it.
 
 ## A lens
@@ -34,6 +36,8 @@ Answers one question by returning a shape:
 | `points` | comparing metrics | scatter | scatter |
 | `graph` | what's linked to what | network | network |
 | `table` | ranked lists | table | |
+| `branches` | things that split into smaller things | flat tree | tree |
+| `text` | words, with links to what they mention | text | |
 | `code` | reading | source | |
 
 ```ts
@@ -55,7 +59,9 @@ export default defineLens({
 });
 ```
 
-`settings` becomes the right-click form. `presets` adds ready-made variations to the gallery. Give rows and items the node's `id` and they join in highlighting, focusing and menus.
+`settings` becomes the right-click form. `presets` adds ready-made variations to the gallery. Give rows and items the node's `id` and they join in highlighting, focusing, picking and menus.
+
+`shape` can be a list if the settings or the focus decide which one you return. If your lens reads files or functions from other moments than the window's end, list them in `versions`, so questions are asked about those too.
 
 ### Slow work
 
@@ -67,10 +73,34 @@ export default defineLens({
 - `ctx.edits(node)`: changes inside the window; `ctx.allEdits(node)`: all of them
 - `ctx.owners(node, f)`: which commit wrote each run of lines
 - `ctx.eachLine(pos, f)`: the same for the whole focus, at any point in history
+- `ctx.structure()`: how the code fits together at the window's end: `links` between files, functions, classes and globals, and `into(id)` and `out(id)` for one of them. It is null while being worked out, so return `pending` (see `src/lenses/_structure.ts`)
 - `ctx.repo.symbols(state)`: functions and classes in a version of a file
+- `ctx.scope`: the focus. The other calls already respect it, along with the filter, picked results and the commit filter
 - `ctx.model`: commits, authors, everything else
 
 `tests/lenses.test.ts` runs every lens against every kind of focus and window, so yours is covered as soon as it exists. Run `bun run test` and `bun run check`.
+
+## A design pattern
+
+Put a file in `src/patterns/`, or a plain object in `~/.config/git-lantern/patterns/`. Say what gives the pattern away, and who plays which part:
+
+```ts
+import { definePattern } from "../core/api.ts";
+import { classes, ends, functions, parts, short } from "./_find.ts";
+
+export default definePattern({
+  id: "pool",
+  name: "Pool",
+  description: "Things that are slow to make are kept and used again.",
+  find: (s) => classes(s).filter((c) => /pool$/i.test(short(s, c))).map((c) => ({
+    name: short(s, c),
+    why: "It's called a pool",
+    parts: parts(["The pool", [c]], ["Uses it", functions(s, ends(s, c, "in", "takes", "uses"))]),
+  })),
+});
+```
+
+The first part is the one the pattern is about. Write `description` for someone who has never heard of it.
 
 ## An outside tool
 
@@ -101,4 +131,4 @@ Implement `Provider` from `src/llm/provider.ts`; `src/llm/claude.ts` is an examp
 
 ## A language
 
-Add its tree-sitter grammar with `bun add`, then describe its node types in `src/languages/index.ts`.
+Add its tree-sitter grammar with `bun add`, then describe its node types in `src/languages/index.ts`. For calls, types and imports, add its rules to `src/languages/refs.ts` and name them in `family`.
