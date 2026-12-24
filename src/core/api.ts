@@ -3,6 +3,7 @@ import type { Question } from "../llm/asker.ts";
 import type { Ctx, Node } from "./repo.ts";
 export type { Ctx, Node, NodeEdit } from "./repo.ts";
 export { eachRun } from "./repo.ts";
+export type { Link, LinkKind, Structure } from "./structure.ts";
 
 type Value = number | string | null;
 
@@ -78,7 +79,7 @@ export interface Lens {
   name: string;
   /** The question this lens answers, in plain words. Shown in the gallery. */
   question: string;
-  category: "Shape" | "People" | "Time" | "Risk" | "Relations" | "Code" | "Ask";
+  category: "Shape" | "Structure" | "People" | "Time" | "Risk" | "Relations" | "Code" | "Ask";
   /** Decides which renderers draw it. A list if the settings or the focus decide. All but table, code and text have 2D and 3D. */
   shape: Shape["shape"] | Shape["shape"][];
   /** Ignore the focus and always look at the whole repository. */
@@ -111,13 +112,14 @@ export interface Job {
 }
 export interface Axis { label: string; type: Metric["type"]; unit?: string; change?: boolean; categories?: string[] }
 export interface Item { id: string; name: string; label: string; path: string[] }
-export type Shape = { note?: string; job?: Job } & (
+export type Shape = { note?: string; job?: Job;
+  /** Still working on it, this far along (0 to 1). The panel asks again soon. */ pending?: number } & (
   | { shape: "tree"; items: (Item & { size: number; color: Value; height: number | null })[]; layout: string; size: Axis; color: Axis; height: Axis }
   | { shape: "series"; x: number[]; keys: string[]; values: number[][]; unit: string; ordered?: boolean;
       /** What an ordered series counts, for its legend. Default: Written. */ label?: string;
       /** False draws lines, for things that can't be added up. */ stacked?: boolean }
   | { shape: "points"; items: (Item & { x: number; y: number; z: number; size: number })[]; x: Axis; y: Axis; z: Axis; size: Axis; log: boolean }
-  | { shape: "graph"; nodes: (Item & { size: number; group: string })[]; links: { source: string; target: string; weight: number; label: string }[] }
+  | { shape: "graph"; nodes: (Item & { size: number; group: string; /** First line of its tooltip. */ note?: string })[]; /** Links point from source to target. */ directed?: boolean; links: { source: string; target: string; weight: number; label: string }[] }
   | { shape: "table"; columns: { key: string; label: string; type: "text" | "number" | "time" | "spark" }[]; rows: Record<string, any>[] }
   | { shape: "code"; by: string; title: string; start: number; lines: string[]; owners: number[]; commits: Record<number, { sha: string; author: string; time: number; subject: string }>; authors: string[] }
 );

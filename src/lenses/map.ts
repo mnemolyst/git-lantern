@@ -18,6 +18,7 @@ export default defineLens({
     { name: "Recently touched", question: "Where has work been happening lately?", settings: { color: "last-changed" } },
     { name: "File types", question: "What kinds of files are here?", settings: { color: "file-type", size: "bytes" } },
     { name: "What grew", question: "Which parts grew or shrank in this window?", settings: { color: "lines", change: true } },
+    { name: "Bug magnets", question: "Which code keeps needing fixes?", settings: { color: "fixes" } },
     { name: "Knowledge at risk", question: "Which code was written by people who have gone quiet?", settings: { color: "orphaned" } },
   ],
   compute(ctx, s, metrics) {

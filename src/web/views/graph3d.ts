@@ -6,7 +6,7 @@ import { drop, label, lineSet, sceneView } from "./scene.ts";
 import type { Env, Of } from "./view.ts";
 
 export function graph3d(stage: HTMLElement, env: Env) {
-  let G: ReturnType<typeof settle>, balls: THREE.InstancedMesh, lines: THREE.LineSegments[] = [], group: THREE.Group, extra: THREE.Object3D[] = [];
+  let G: ReturnType<typeof settle>, balls: THREE.InstancedMesh, lines: THREE.LineSegments[] = [], group: THREE.Group, extra: THREE.Object3D[] = [], directed = false;
   const at = (p: { x: number; y: number; z: number }) => new THREE.Vector3(p.x, p.y, p.z);
   const name = (p: Placed, keep = false) => { const s = label(p.n.name, 11, undefined, [0.5, 0]); s.position.copy(at(p)).y += p.r * 0.7 + 1; s.userData.keep = keep; return s; };
   const paint = () => {
@@ -24,13 +24,18 @@ export function graph3d(stage: HTMLElement, env: Env) {
       const rod = new THREE.Mesh(new THREE.CylinderGeometry(r, r, long, 8), new THREE.MeshLambertMaterial({ color: css("accent") }));
       rod.position.copy(a).add(b).multiplyScalar(0.5);
       rod.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), b.sub(a).normalize());
-      return rod;
-    });
+      if (!directed) return [rod];
+      const tip = new THREE.Mesh(new THREE.ConeGeometry(r * 2.6, r * 7, 10), rod.material);
+      tip.position.copy(at(e.b)).addScaledVector(b, -(e.b.r * 0.7 + r * 3.5));
+      tip.quaternion.copy(rod.quaternion);
+      return [rod, tip];
+    }).flat();
     if (state.selected) for (const p of [...lit].sort((a, b) => Number(on(b)) - Number(on(a)) || b.r - a.r)) extra.push(name(p, true));
     if (extra.length) group.add(...extra);
   };
   return sceneView<Of<"graph">>(stage, env, {
     build(d, world) {
+      directed = !!d.directed;
       G = settle(d, 3);
       env.legend(G.legend);
       group = world; extra = [];

@@ -6,9 +6,10 @@ import type { Env, Of } from "./view.ts";
 
 export function graph2d(stage: HTMLElement, env: Env) {
   let G: ReturnType<typeof settle>;
+  let directed = false;
   let drawn: { x: number; y: number; r: number; p: Placed }[] = [];
   return canvasView<Of<"graph">>(stage, env, {
-    update(d) { G = settle(d, 2); env.legend(G.legend); },
+    update(d) { directed = !!d.directed; G = settle(d, 2); env.legend(G.legend); },
     draw(g, w, h) {
       drawn = [];
       if (!G.nodes.length) return;
@@ -27,6 +28,9 @@ export function graph2d(stage: HTMLElement, env: Env) {
         g.strokeStyle = css(chosen(e) ? "accent" : "muted");
         g.globalAlpha = chosen(e) ? 0.55 + 0.45 * e.weight : state.selected ? 0.08 : 0.25 + 0.5 * e.weight;
         g.lineWidth = 0.75 + 3 * e.weight; g.beginPath(); g.moveTo(X(e.a.x), Y(e.a.y)); g.lineTo(X(e.b.x), Y(e.b.y)); g.stroke();
+        if (!directed) continue;
+        const dx = X(e.b.x) - X(e.a.x), dy = Y(e.b.y) - Y(e.a.y), d = Math.hypot(dx, dy) || 1, ux = dx / d, uy = dy / d, r = e.b.r * s + 1, tx = X(e.b.x) - ux * r, ty = Y(e.b.y) - uy * r, l = 5 + 3 * e.weight;
+        g.fillStyle = g.strokeStyle; g.beginPath(); g.moveTo(tx, ty); g.lineTo(tx - ux * l - uy * l * 0.5, ty - uy * l + ux * l * 0.5); g.lineTo(tx - ux * l + uy * l * 0.5, ty - uy * l - ux * l * 0.5); g.fill();
       }
       drawn = G.nodes.map((p) => ({ p, x: X(p.x), y: Y(p.y), r: p.r * s }));
       for (const { p, x, y, r } of drawn) { g.globalAlpha = lit.has(p) ? 1 : 0.15; g.beginPath(); g.arc(x, y, r, 0, 7); g.fillStyle = p.color; g.fill(); g.lineWidth = 2; g.strokeStyle = css("surface"); g.stroke(); }

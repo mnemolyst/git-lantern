@@ -14,6 +14,8 @@ export interface Language {
   classes: string[];
   /** Nodes that add a path through the code. */
   branches: string[];
+  /** Which rules in refs.ts read its calls, types and imports. Leave out if there are none. */
+  family?: "c" | "js" | "python";
   /** Name of a function or class node; null to skip it. */
   name(node: Node): string | null;
 }
@@ -46,18 +48,18 @@ const jsFunctions = ["function_declaration", "generator_function_declaration", "
 const jsBranches = ["if_statement", "for_statement", "for_in_statement", "while_statement", "do_statement", "switch_case", "ternary_expression", "catch_clause"];
 
 export const languages: Language[] = [
-  { id: "c", version: 2, extensions: ["c"], wasm: "tree-sitter-c/tree-sitter-c.wasm",
+  { id: "c", family: "c", version: 2, extensions: ["c"], wasm: "tree-sitter-c/tree-sitter-c.wasm",
     functions: ["function_definition"], classes: ["struct_specifier"], branches: cBranches, name: cName },
   // .h goes to the C++ grammar, which also reads nearly all C headers.
-  { id: "cpp", version: 2, extensions: ["cpp", "cc", "cxx", "hpp", "hh", "hxx", "h", "ino"], wasm: "tree-sitter-cpp/tree-sitter-cpp.wasm",
+  { id: "cpp", family: "c", version: 2, extensions: ["cpp", "cc", "cxx", "hpp", "hh", "hxx", "h", "ino"], wasm: "tree-sitter-cpp/tree-sitter-cpp.wasm",
     functions: ["function_definition"], classes: ["class_specifier", "struct_specifier"], branches: cBranches, name: cName },
-  { id: "python", version: 1, extensions: ["py"], wasm: "tree-sitter-python/tree-sitter-python.wasm",
+  { id: "python", family: "python", version: 1, extensions: ["py"], wasm: "tree-sitter-python/tree-sitter-python.wasm",
     functions: ["function_definition"], classes: ["class_definition"],
     branches: ["if_statement", "elif_clause", "for_statement", "while_statement", "except_clause", "conditional_expression", "case_clause", "boolean_operator"], name: field },
-  { id: "typescript", version: 1, extensions: ["ts", "mts", "cts"], wasm: "tree-sitter-typescript/tree-sitter-typescript.wasm",
-    functions: jsFunctions, classes: ["class_declaration", "abstract_class_declaration"], branches: jsBranches, name: jsName },
-  { id: "tsx", version: 1, extensions: ["tsx", "jsx", "js", "mjs", "cjs"], wasm: "tree-sitter-typescript/tree-sitter-tsx.wasm",
-    functions: jsFunctions, classes: ["class_declaration", "abstract_class_declaration"], branches: jsBranches, name: jsName },
+  { id: "typescript", family: "js", version: 2, extensions: ["ts", "mts", "cts"], wasm: "tree-sitter-typescript/tree-sitter-typescript.wasm",
+    functions: jsFunctions, classes: ["class_declaration", "abstract_class_declaration", "interface_declaration"], branches: jsBranches, name: jsName },
+  { id: "tsx", family: "js", version: 2, extensions: ["tsx", "jsx", "js", "mjs", "cjs"], wasm: "tree-sitter-typescript/tree-sitter-tsx.wasm",
+    functions: jsFunctions, classes: ["class_declaration", "abstract_class_declaration", "interface_declaration"], branches: jsBranches, name: jsName },
 ];
 
 const byExt = new Map(languages.flatMap((l) => l.extensions.map((e) => [e, l] as const)));

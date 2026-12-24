@@ -47,10 +47,20 @@ export class SymbolCache {
     this.db.run("PRAGMA journal_mode = WAL");
     this.db.run("PRAGMA busy_timeout = 3000");
     this.db.run("CREATE TABLE IF NOT EXISTS symbols (key TEXT PRIMARY KEY, data TEXT NOT NULL)");
+    this.db.run("CREATE TABLE IF NOT EXISTS info (key TEXT PRIMARY KEY, data TEXT NOT NULL)");
   }
   get(key: string): Sym[] | null {
     const row = this.db.query("SELECT data FROM symbols WHERE key = ?").get(key) as { data: string } | null;
     return row && JSON.parse(row.data);
+  }
+  /** What structure.ts found in a file version. */
+  getInfo(key: string): unknown {
+    const row = this.db.query("SELECT data FROM info WHERE key = ?").get(key) as { data: string } | null;
+    return row && JSON.parse(row.data);
+  }
+  putInfo(rows: [string, unknown][]) {
+    const q = this.db.query("INSERT OR REPLACE INTO info VALUES (?, ?)");
+    this.db.transaction(() => { for (const [k, v] of rows) q.run(k, JSON.stringify(v)); })();
   }
   putAll(rows: [string, Sym[]][]) {
     const q = this.db.query("INSERT OR REPLACE INTO symbols VALUES (?, ?)");

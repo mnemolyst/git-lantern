@@ -16,6 +16,7 @@ export default defineLens({
   },
   presets: [
     { name: "Hotspots", question: "What is both complicated and constantly changing?", settings: { x: "commits", y: "complexity", z: "lines" } },
+    { name: "Do complicated files break more?", question: "Does complexity go with bug fixes, beyond what size explains?", settings: { x: "complexity", y: "fixes", z: "churn" } },
     { name: "Old but busy", question: "Is old code left alone, or still being reworked?", settings: { x: "age", y: "churn", z: "complexity" } },
   ],
   compute(ctx, s, metrics) {

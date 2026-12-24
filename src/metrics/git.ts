@@ -2,6 +2,8 @@ import { defineMetric } from "../core/api.ts";
 import { extension } from "../languages/index.ts";
 
 const DAY = 86_400_000;
+/** Goes by the words alone. For a better reading, ask a model and use its answers. */
+export const soundsLikeFix = (subject: string) => /\b(fix(es|ed|ing)?|bug(s|fix)?|hotfix|crash(es|ed)?|regression|segfault|leak(s|ed)?|deadlock|race condition|broken|overflow)\b/i.test(subject) && !/\b(typos?|spelling|comments?|docs?|readme|changelog)\b/i.test(subject);
 const authorNames = (ctx: any) => ctx.repo.authorRank.map((a: number) => ctx.model.authors[a].name);
 
 export default [
@@ -14,6 +16,10 @@ export default [
     compute: (n, ctx) => ctx.edits(n).reduce((s, e) => s + e.added + e.deleted, 0) }),
   defineMetric({ id: "commits", name: "Commits", description: "How many commits changed it.", kind: "activity", type: "number", unit: "commits",
     compute: (n, ctx) => ctx.edits(n).length }),
+  defineMetric({ id: "fixes", name: "Bug fixes", description: "Commits that changed it and whose message sounds like a fix.", kind: "activity", type: "number", unit: "commits",
+    compute: (n, ctx) => ctx.edits(n).filter((e) => soundsLikeFix(ctx.model.commits[e.commit].subject)).length }),
+  defineMetric({ id: "fix-share", name: "Share of bug fixes", description: "How much of the work on it sounds like fixing.", kind: "activity", type: "number", unit: "%", total: "mean",
+    compute: (n, ctx) => { const e = ctx.edits(n); return e.length ? Math.round((100 * e.filter((x) => soundsLikeFix(ctx.model.commits[x.commit].subject)).length) / e.length) : null; } }),
   defineMetric({ id: "contributors", name: "Contributors", description: "How many people changed it.", kind: "activity", type: "number", total: "max", unit: "people",
     compute: (n, ctx) => new Set(ctx.edits(n).map((e) => e.author)).size }),
   defineMetric({ id: "last-changed", name: "Last changed", description: "When it was last touched, up to the end of the window.", kind: "state", type: "time",

@@ -181,13 +181,13 @@ export class LensPanel implements IContentRenderer {
       this.data = data;
       const { from, among } = this.params;
       this.what.textContent = from ? `${among?.length ?? 0} from ${open.get(from)?.api.title ?? "a closed panel"}: ${this.params.question ?? this.lens!.question}` : pin === "repo" ? "Whole repository" : pin ? `Pinned: ${pin.label}` : this.params.question ?? this.lens!.question;
-      this.note.textContent = [data.partial ? `Still reading functions and classes (${Math.floor((data.progress ?? 0) * 100)}%), so this is incomplete.` : "", data.note ?? ""].filter(Boolean).join(" ");
+      this.note.textContent = [data.partial ? `Still reading functions and classes (${Math.floor((data.progress ?? 0) * 100)}%), so this is incomplete.` : data.pending !== undefined ? `Working out how the code fits together (${Math.floor(data.pending * 100)}%).` : "", data.note ?? ""].filter(Boolean).join(" ");
       this.note.hidden = !this.note.textContent;
       this.showJob();
       this.showChip();
       this.tell();
       // Slow answers are asked for less often, so checking doesn't hold up the work itself.
-      if (data.partial || data.job?.running) this.waiting = window.setTimeout(() => this.load(true), Math.max(1500, 5 * (performance.now() - began)));
+      if (data.partial || data.pending !== undefined || data.job?.running) this.waiting = window.setTimeout(() => this.load(true), Math.max(1500, 5 * (performance.now() - began)));
       this.draw();
     } catch (e) {
       if (ask.signal.aborted) return;

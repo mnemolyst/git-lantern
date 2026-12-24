@@ -1,6 +1,7 @@
 import { extension, languageOf } from "../languages/index.ts";
 import { SymbolCache } from "./cache.ts";
 import { git, readBlobs } from "./git.ts";
+import { type Structure, StructureIndex } from "./structure.ts";
 import { parseSymbols, symbolKey } from "./symbols.ts";
 import type { Asker } from "../llm/asker.ts";
 import type { ToolRunner } from "./tools.ts";
@@ -36,6 +37,7 @@ export class Repo {
   ask?: Asker;
   /** Set by the server; absent when no outside tools can be run. */
   tools?: ToolRunner;
+  readonly structure: StructureIndex;
   symbolsReady = false;
   symbolProgress = 0;
   private syms = new Map<string, Sym[]>();
@@ -45,6 +47,7 @@ export class Repo {
   authorRank: number[];
 
   constructor(readonly model: Model, private cache?: SymbolCache) {
+    this.structure = new StructureIndex(this, cache);
     const n = model.authors.map(() => 0);
     for (const c of model.commits) if (!c.merge) n[c.author]++;
     this.authorRank = n.map((_, i) => i).sort((a, b) => n[b] - n[a]);
@@ -190,6 +193,8 @@ export interface Scope { kind: ScopeKind; id: string; label: string; dir?: strin
 
 export function parseScope(repo: Repo, id: string, pos: number): Scope {
   if (id.startsWith("d:")) return { kind: "dir", id, label: id.slice(2), dir: id.slice(2) + "/" };
+  // A global variable is looked at through the file it lives in.
+  id = id.replace(/^g(\d+):[\s\S]*$/, "f$1");
   const m = /^f(\d+)(?::([\s\S]+))?$/.exec(id);
   const f = m && repo.model.files[+m[1]];
   if (!f || !f.states.length) return { kind: "repo", id: "repo", label: repo.model.name };
@@ -311,6 +316,9 @@ export class Ctx {
     if (scope.sym && !sym) return;
     eachRun(state.runs, sym?.start ?? 0, sym?.end ?? state.lines, f);
   }
+
+  /** How the code fits together at the window's end; null while it's being worked out. */
+  structure(): Structure | null { return this.repo.structure.get(this.pos); }
 
   /** Who wrote each line of a node. */
   owners(n: Node, f: (commit: number, count: number) => void) {

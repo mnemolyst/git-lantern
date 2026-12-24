@@ -1,4 +1,4 @@
-import { Language as Grammar, Parser, type Node } from "web-tree-sitter";
+import { Language as Grammar, Parser, type Node, type TreeCursor } from "web-tree-sitter";
 import { type Language } from "../languages/index.ts";
 import type { Sym } from "./types.ts";
 
@@ -23,8 +23,11 @@ function parserFor(lang: Language): Promise<Parser> {
 const FORMAT = 2;
 export const symbolKey = (blob: string, lang: Language) => `${blob}:${lang.id}:${lang.version}:${FORMAT}`;
 
+/** Called for every node, with the functions and classes around it, outermost first. */
+export type Visit = (type: string, cursor: TreeCursor, around: Sym[]) => void;
+
 /** Find the functions and classes in a source file. */
-export async function parseSymbols(text: string, lang: Language): Promise<Sym[]> {
+export async function parseSymbols(text: string, lang: Language, each?: Visit): Promise<Sym[]> {
   const parser = await parserFor(lang);
   const tree = parser.parse(text);
   if (!tree) return [];
@@ -34,6 +37,7 @@ export async function parseSymbols(text: string, lang: Language): Promise<Sym[]>
   const cursor = tree.walk();
   // Iterative: generated code can nest deeper than the call stack.
   const open: { depth: number; sym: Sym }[] = [];
+  let around: Sym[] = [], nested = 0;
   let depth = 0;
   const visit = () => {
     while (open.length && open[open.length - 1].depth >= depth) open.pop();
@@ -57,6 +61,10 @@ export async function parseSymbols(text: string, lang: Language): Promise<Sym[]>
       for (const o of open) { o.sym.branches++; o.sym.complexity++; }
     } else if (type === "&&" || type === "||") {
       for (const o of open) o.sym.complexity++;
+    }
+    if (each) {
+      if (nested !== out.length || around.length !== open.length) { around = open.map((o) => o.sym); nested = out.length; }
+      each(type, cursor, around);
     }
   };
   walk: while (true) {
