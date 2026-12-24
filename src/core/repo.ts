@@ -1,6 +1,7 @@
 import { extension, languageOf } from "../languages/index.ts";
 import { SymbolCache } from "./cache.ts";
 import { git, readBlobs } from "./git.ts";
+import type { Pattern } from "./api.ts";
 import { type Structure, StructureIndex } from "./structure.ts";
 import { parseSymbols, symbolKey } from "./symbols.ts";
 import type { Asker } from "../llm/asker.ts";
@@ -9,7 +10,7 @@ import type { FileHistory, FileState, Model, Sym } from "./types.ts";
 
 export interface Window { from: number; to: number }
 export type Granularity = "auto" | "file" | "function" | "class";
-export type ScopeKind = "repo" | "dir" | "file" | "class" | "function";
+export type ScopeKind = "repo" | "dir" | "file" | "class" | "function" | "pattern";
 
 /** Something a lens can measure: a file, class or function as it stood at one moment. */
 export interface Node {
@@ -37,6 +38,8 @@ export class Repo {
   ask?: Asker;
   /** Set by the server; absent when no outside tools can be run. */
   tools?: ToolRunner;
+  /** Kinds of design pattern to look for. */
+  patterns: Map<string, Pattern> = new Map();
   readonly structure: StructureIndex;
   symbolsReady = false;
   symbolProgress = 0;
@@ -189,9 +192,13 @@ export function suggestFilter(repo: Repo): string {
 }
 
 /** The "master code object". Ids: `repo`, `d:src/core`, `f12`, `f12:Foo::bar`. */
-export interface Scope { kind: ScopeKind; id: string; label: string; dir?: string; fid?: number; sym?: string }
+export interface Scope { kind: ScopeKind; id: string; label: string; dir?: string; fid?: number; sym?: string; /** What takes part, for a pattern. */ parts?: string[] }
+
+/** A pattern's id lists who takes part, so it can be looked at without searching for it again. */
+export const patternId = (label: string, parts: string[]) => `p:${[label, ...new Set(parts)].join("\n")}`;
 
 export function parseScope(repo: Repo, id: string, pos: number): Scope {
+  if (id.startsWith("p:")) { const [label, ...parts] = id.slice(2).split("\n"); return { kind: "pattern", id, label, parts }; }
   if (id.startsWith("d:")) return { kind: "dir", id, label: id.slice(2), dir: id.slice(2) + "/" };
   // A global variable is looked at through the file it lives in.
   id = id.replace(/^g(\d+):[\s\S]*$/, "f$1");
@@ -252,7 +259,8 @@ export class Ctx {
     this.before = repo.posAt(window.from - 1);
     this.scope = parseScope(repo, scopeId, this.pos);
     this.match = pathFilter(filter);
-    this.among = limits.among ? new Among(limits.among) : null;
+    const only = limits.among ?? this.scope.parts;
+    this.among = only ? new Among(only) : null;
   }
   private inScope(fid: number, path: string) { return (!this.scope.dir || path.startsWith(this.scope.dir)) && this.match(path) && (!this.among || this.among.any(fid, path)); }
   private counts(commit: number) { return !this.limits.commits || this.limits.commits.has(commit); }
@@ -377,6 +385,7 @@ export class Ctx {
   }
 }
 
+export const nodeOf = (fid: number, state: FileState, sym?: Sym) => (sym ? symNode(fid, state, sym) : fileNode(fid, state));
 function fileNode(fid: number, state: FileState): Node {
   const path = state.path.split("/");
   return { id: `f${fid}`, kind: "file", name: path.pop()!, label: state.path, path, fid, state };

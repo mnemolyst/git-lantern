@@ -4,7 +4,8 @@
  * some links and can get a few wrong. Links we can't settle are left out.
  */
 import { extension, languageOf } from "../languages/index.ts";
-import { Collector, type FileRefs, REFS_VERSION, type RefKind, families } from "../languages/refs.ts";
+import { Collector, type FileRefs, REFS_VERSION, type Ref, type RefKind, families } from "../languages/refs.ts";
+import type { Found, Pattern } from "./api.ts";
 import type { SymbolCache } from "./cache.ts";
 import { readBlobs } from "./git.ts";
 import { DATA, type Repo } from "./repo.ts";
@@ -150,6 +151,7 @@ export class Structure {
     const plain = (name: string, fid: number, methods = languageOf(this.files.get(fid)!.path)?.family === "c") => { const l = fns.get(name); return methods ? l : l?.filter((id) => !id.includes("::")); };
     const KIND: Partial<Record<RefKind, LinkKind>> = { new: "creates", take: "takes", give: "gives", hold: "holds", use: "uses", base: "extends" };
 
+    const later: { from: string; name: string; line: number; fid: number; cls: string }[] = [];
     for (const [fid, f] of this.files) {
       for (const i of imports.get(fid)!) this.link({ from: `f${fid}`, to: `f${i}`, kind: "imports", line: 0 });
       for (const [owner, refs] of Object.entries(f.info?.refs?.refs ?? {})) {
@@ -159,7 +161,7 @@ export class Structure {
           let to: string | undefined, as: LinkKind | undefined = KIND[kind];
           if (as) to = type(name, fid);
           else if (kind === "call") { to = pick(plain(name, fid), fid); as = "calls"; if (!to && (to = type(name, fid))) as = "creates"; }
-          else if (kind === "method") { if (!VAGUE.has(name)) { to = pick(fns.get(name)?.filter((id) => id.includes("::")), fid); as = "calls"; } }
+          else if (kind === "method") { if (!VAGUE.has(name)) { to = pick(fns.get(name)?.filter((id) => id.includes("::")), fid); as = "calls"; } if (!to && owner.includes("::")) later.push({ from, name, line, fid, cls: `f${fid}:${owner.slice(0, owner.lastIndexOf("::"))}` }); }
           else if (kind === "read" || kind === "write") {
             to = pick(vars.get(name), fid); as = kind === "read" ? "reads" : "writes";
             // A function's name on its own hands it to something else.
@@ -168,6 +170,11 @@ export class Structure {
           if (to && as && to !== from) this.link({ from, to, kind: as, line });
         }
       }
+    }
+    // A method too common to place by name is most likely that of an object the class holds.
+    for (const c of later) {
+      const held = new Set(this.out(c.cls).filter((l) => l.kind === "holds").map((l) => l.to)), hits = (fns.get(c.name) ?? []).filter((id) => held.has(id.slice(0, id.lastIndexOf("::"))));
+      if (hits.length === 1) this.link({ from: c.from, to: hits[0], kind: "calls", line: c.line });
     }
   }
   private link(l: Link) {
@@ -179,6 +186,25 @@ export class Structure {
   out(id: string): Link[] { return this.from.get(id) ?? []; }
   into(id: string): Link[] { return this.to.get(id) ?? []; }
   fileOf(id: string) { return `f${this.names.get(id)!.fid}`; }
+
+  /** What a function or class mentions that isn't a link, such as `switch` and `callback`. */
+  noted(id: string, kind: "switch" | "callback"): Ref[] {
+    const n = this.names.get(id);
+    return n?.sym ? (this.files.get(n.fid)!.info?.refs?.refs[n.name] ?? []).filter(([k]) => k === kind) : [];
+  }
+  /** Functions and classes defined directly inside a class. */
+  members(id: string): string[] {
+    if (!this.inside) { this.inside = new Map(); for (const x of this.names.keys()) { const at = x.lastIndexOf("::"); if (at > 0) { const o = x.slice(0, at), l = this.inside.get(o); if (l) l.push(x); else this.inside.set(o, [x]); } } }
+    return this.inside.get(id) ?? [];
+  }
+  private inside?: Map<string, string[]>;
+  private patterns = new Map<Pattern, Found[]>();
+  /** Where a design pattern shows up. Worked out once. */
+  found(p: Pattern): Found[] {
+    let f = this.patterns.get(p);
+    if (!f) this.patterns.set(p, (f = p.find(this)));
+    return f;
+  }
 
   private pairs?: Set<string>;
   /** Whether anything in one file mentions anything in the other. */

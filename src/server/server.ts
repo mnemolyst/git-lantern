@@ -25,6 +25,7 @@ export async function serve(root: string, head: string, port: number, log: (s: s
     const learn = (q: Question) => { for (const m of questionMetrics(q)) registry.metrics.set(m.id, m); };
     r.ask.asked().forEach(learn);
     r.ask.onAsk = learn;
+    r.patterns = registry.patterns;
     r.tools = new ToolRunner(root, registry.tools, toolsDb());
     repo = r;
     log(`${model.commits.length} commits, ${model.files.length} files, ${model.authors.length} ${model.authors.length === 1 ? "author" : "authors"}`);
@@ -91,6 +92,7 @@ export async function serve(root: string, head: string, port: number, log: (s: s
         authors: r.model.authors.map((a) => a.name),
         metrics: describe(),
         tools: [...registry.tools.values()].map((t) => ({ id: t.id, name: t.name, findings: givesFindings(t) })),
+        patterns: [...registry.patterns.values()].map((p) => ({ id: p.id, name: p.name })),
         lenses: [...registry.lenses.values()].map(({ compute, run, ...l }) => ({ ...l, runs: !!run })),
       })),
       "/api/metrics": guard(describe),
@@ -101,7 +103,7 @@ export async function serve(root: string, head: string, port: number, log: (s: s
         return { ok: true };
       }) },
       "/api/brief": { POST: guard(async (req, r) => {
-        const b: any = await req.json(), pos = r.posAt(b.window.to), ids = (b.ids as string[]).slice(0, 500);
+        const b: any = await req.json(), pos = r.posAt(b.window.to), ids = [...new Set((b.ids as string[]).flatMap((id) => parseScope(r, id, r.posAt(b.window.to)).parts ?? [id]))].slice(0, 500);
         const lines = ids.map((id) => {
           const s = parseScope(r, id, pos), state = s.fid === undefined ? null : r.stateAt(s.fid, pos), y = s.sym && state ? r.symbols(state).find((y) => y.name === s.sym) : undefined;
           return s.kind === "repo" ? "" : y ? `- ${state!.path}:${y.start + 1}-${y.end} (${y.kind} ${y.name})` : `- ${s.dir ?? s.label}`;

@@ -19,7 +19,7 @@ export interface FileRefs {
   refs: Record<string, Ref[]>;
 }
 /** Bump when anything here changes, so cached results are thrown away. */
-export const REFS_VERSION = 1;
+export const REFS_VERSION = 2;
 
 type Add = (owner: string, kind: RefKind, name: string, node: Node) => void;
 type Rule = (type: string, node: () => Node, owner: string, cls: string, add: Add, out: Collector) => void;
@@ -111,7 +111,7 @@ const c: Rule = (type, node, owner, cls, add, out) => {
         const start = d?.type === "init_declarator" ? field(d, "value") : null;
         if (top) {
           out.out.globals[v.name] = out.out.globals[v.name] || !extern;
-          if (t) add("", extern || v.pointer ? "use" : "new", t, n);
+          if (t) { if (extern) add("", "use", t, n); else add(`=${v.name}`, v.pointer ? "hold" : "new", t, n); }
           if (start?.type === "initializer_list") for (const x of start.descendantsOfType("identifier")) if (x) add(`=${v.name}`, "read", x.text, x);
         } else {
           out.local(owner, v.name);
@@ -157,6 +157,8 @@ const js: Rule = (type, node, owner, cls, add, out) => {
       add(owner, "use", n.text, n);
       return;
     }
+    case "method_signature": { const n = node(), k = field(n, "name"); if (cls && owner === cls && k) add(owner, "callback", k.text, n); return; }
+    case "function_type": { const p = node().parent?.parent; if (cls && owner === cls && p?.type === "property_signature") add(owner, "callback", field(p, "name")?.text ?? "", p); return; }
     case "variable_declarator": {
       const n = node(), name = field(n, "name"), value = field(n, "value");
       if (!name) return;
@@ -165,6 +167,11 @@ const js: Rule = (type, node, owner, cls, add, out) => {
       for (const x of names) if (x) {
         if (!top) out.local(owner, x.text);
         else if (!value || !JS_FN.test(value.type)) out.out.globals[x.text] = true;
+      }
+      if (top && name.type === "identifier") {
+        const t = field(n, "type")?.namedChildren[0], made = value?.type === "new_expression" ? field(value, "constructor") : null;
+        if (made) add(`=${name.text}`, "new", last(made.text), n);
+        else if (t?.type === "type_identifier") add(`=${name.text}`, value?.type === "object" ? "new" : "hold", t.text, n);
       }
       if (top && name.type === "identifier" && value && /^(object|array|new_expression)$/.test(value.type)) for (const x of value.descendantsOfType(["identifier", "shorthand_property_identifier"])) if (x) add(`=${name.text}`, "read", x.text, x);
       return;
@@ -210,7 +217,8 @@ const python: Rule = (type, node, owner, cls, add, out) => {
       const n = node(), left = field(n, "left"), names = left?.type === "identifier" ? [left] : /list|tuple/.test(left?.type ?? "") ? left!.namedChildren : [];
       if (!owner && n.parent?.parent?.type === "module") {
         for (const x of names) if (x?.type === "identifier") out.out.globals[x.text] = true;
-        const v = field(n, "right");
+        const v = field(n, "right"), made = v?.type === "call" ? field(v, "function") : null;
+        if (left?.type === "identifier" && made?.type === "identifier" && /^[A-Z]/.test(made.text)) add(`=${left.text}`, "new", made.text, n);
         if (left?.type === "identifier" && v && /^(dictionary|list|tuple|set)$/.test(v.type)) for (const x of v.descendantsOfType("identifier")) if (x) add(`=${left.text}`, "read", x.text, x);
       } else if (names.length && owner !== cls) for (const x of names) { if (x?.type !== "identifier") continue; if (shared.get(out)?.has(`${owner}\0${x.text}`)) add(owner, "write", x.text, x); else out.local(owner, x.text); }
       else { const x = root(left, "object", "value"); if (x) add(owner, "write", x.text, x); }

@@ -1,5 +1,6 @@
 /** The things you can add to git-lantern: metrics and lenses, plus outside tools. See docs/adding-a-lens.md. */
 import type { Question } from "../llm/asker.ts";
+import type { Structure } from "./structure.ts";
 import type { Ctx, Node } from "./repo.ts";
 export type { Ctx, Node, NodeEdit } from "./repo.ts";
 export { eachRun } from "./repo.ts";
@@ -62,6 +63,25 @@ export interface Tool {
 }
 export const defineTool = (t: Tool) => t;
 
+/** One place where a pattern was found. */
+export interface Found {
+  /** What this one is about, such as the type or function at its centre. */
+  name: string;
+  /** What gives it away, in plain words. */
+  why: string;
+  /** Everything that takes part, most important first, and what each does in it. */
+  parts: { id: string; role: string }[];
+}
+/** A design pattern and how to spot it. Goes by names and links, so it finds likely places, not certain ones. */
+export interface Pattern {
+  id: string;
+  name: string;
+  /** What it is and what it's good for, for someone who has never heard of it. */
+  description: string;
+  find(s: Structure): Found[];
+}
+export const definePattern = (p: Pattern) => p;
+
 export type Setting =
   | { type: "metric"; label: string; default: string; numeric?: boolean; optional?: boolean }
   | { type: "select"; label: string; default: string; options: Record<string, string> }
@@ -71,7 +91,9 @@ export type Setting =
   /** A model to ask. Empty means the first one available. */
   | { type: "model"; label: string; default: string }
   /** A tool that gives findings. Empty means the first one. */
-  | { type: "tool"; label: string; default: string };
+  | { type: "tool"; label: string; default: string }
+  /** A kind of design pattern. Empty means all of them. */
+  | { type: "pattern"; label: string; default: string };
 type Settings = Record<string, any>;
 
 export interface Lens {
@@ -121,5 +143,6 @@ export type Shape = { note?: string; job?: Job;
   | { shape: "points"; items: (Item & { x: number; y: number; z: number; size: number })[]; x: Axis; y: Axis; z: Axis; size: Axis; log: boolean }
   | { shape: "graph"; nodes: (Item & { size: number; group: string; /** First line of its tooltip. */ note?: string })[]; /** Links point from source to target. */ directed?: boolean; links: { source: string; target: string; weight: number; label: string }[] }
   | { shape: "table"; columns: { key: string; label: string; type: "text" | "number" | "time" | "spark" }[]; rows: Record<string, any>[] }
+  | { shape: "text"; title: string; blocks: { heading?: string; text: string; /** Shown as supporting detail. */ small?: boolean }[]; /** Things it talks about. */ links: { id: string; name: string; note?: string }[] }
   | { shape: "code"; by: string; title: string; start: number; lines: string[]; owners: number[]; commits: Record<number, { sha: string; author: string; time: number; subject: string }>; authors: string[] }
 );

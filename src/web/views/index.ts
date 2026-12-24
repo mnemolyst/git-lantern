@@ -7,6 +7,7 @@ import { points3d } from "./points3d.ts";
 import { series2d } from "./series2d.ts";
 import { series3d } from "./series3d.ts";
 import { table } from "./table.ts";
+import { text } from "./text.ts";
 import { tree2d } from "./tree2d.ts";
 import { tree3d } from "./tree3d.ts";
 import type { Env, View } from "./view.ts";
@@ -19,6 +20,7 @@ const views: Record<Shape["shape"], { "2d": Make; "3d"?: Make }> = {
   graph: { "2d": graph2d, "3d": graph3d },
   table: { "2d": table },
   code: { "2d": code },
+  text: { "2d": text },
 };
 export const hasView = (shape: Shape["shape"], mode: "2d" | "3d") => !!views[shape][mode];
 export const makeView = (shape: Shape["shape"], mode: "2d" | "3d", stage: HTMLElement, env: Env) => views[shape][mode]!(stage, env);

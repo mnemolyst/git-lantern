@@ -7,6 +7,7 @@ export interface RepoInfo {
   authors: string[];
   metrics: Omit<Metric, "compute" | "categories">[];
   tools: { id: string; name: string; findings: boolean }[];
+  patterns: { id: string; name: string }[];
   lenses: Omit<Lens, "compute" | "run">[];
 }
 

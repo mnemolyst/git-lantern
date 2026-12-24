@@ -31,7 +31,7 @@ const MAX_IDS = 5000;
 /** The things a shape shows that can be handed on. */
 function idsOf(d: Shape | null): string[] {
   if (!d) return [];
-  const all = d.shape === "tree" || d.shape === "points" ? d.items.map((i) => i.id) : d.shape === "graph" ? d.nodes.map((n) => n.id) : d.shape === "table" ? d.rows.map((r) => r.id as string) : [];
+  const all = d.shape === "tree" || d.shape === "points" ? d.items.map((i) => i.id) : d.shape === "graph" ? d.nodes.map((n) => n.id) : d.shape === "table" ? d.rows.map((r) => r.id as string) : d.shape === "text" ? d.links.map((l) => l.id) : [];
   return [...new Set(all.filter(Boolean))].slice(0, MAX_IDS);
 }
 
@@ -240,8 +240,8 @@ export class LensPanel implements IContentRenderer {
         ...(item.linked?.length ? [["Pick this and what it's linked to", () => this.pick([item.id, ...item.linked!])] as [string, () => void]] : []),
         [this.params.picked?.includes(item.id) ? "Unpick this" : "Pick this", () => this.env.pick([item.id], true)],
         ["Pin this panel to it", () => this.change({ pin: { id: item.id, label: item.label }, from: undefined, among: undefined })],
-        [item.id.startsWith("d:") ? "Hide this folder everywhere" : "Hide this file everywhere", () => without(item.id.startsWith("d:") ? `${path}/**` : path)],
-        ["Copy path", () => { navigator.clipboard.writeText(path); }],
+        ...(item.id.startsWith("p:") ? [] : [[item.id.startsWith("d:") ? "Hide this folder everywhere" : "Hide this file everywhere", () => without(item.id.startsWith("d:") ? `${path}/**` : path)],
+        ["Copy path", () => { navigator.clipboard.writeText(path); }]] as [string, () => void][]),
         ["Copy for an AI agent", () => { copyFor([item.id], ""); }],
         ["Panel settings", () => this.openSettings(e.clientX, e.clientY)],
       ]);
@@ -277,7 +277,7 @@ export class LensPanel implements IContentRenderer {
           if (mine) s.selectedOptions[0].textContent = mine.label; });
         return row(f.label, s);
       }
-      const options = f.type === "tool" ? { "": "First available", ...Object.fromEntries(state.repo.tools.filter((t) => t.findings).map((t) => [t.id, t.name])) } : f.type === "select" ? f.options : Object.fromEntries(metrics.filter((m) => !f.numeric || m.type !== "category").map((m) => [m.id, m.name]));
+      const options = f.type === "pattern" ? { "": "All of them", ...Object.fromEntries(state.repo.patterns.map((p) => [p.id, p.name])) } : f.type === "tool" ? { "": "First available", ...Object.fromEntries(state.repo.tools.filter((t) => t.findings).map((t) => [t.id, t.name])) } : f.type === "select" ? f.options : Object.fromEntries(metrics.filter((m) => !f.numeric || m.type !== "category").map((m) => [m.id, m.name]));
       return row(f.label, select(v, options, (x) => put(k, x)));
     };
     const { pin, from } = this.params;

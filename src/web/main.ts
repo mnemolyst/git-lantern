@@ -55,7 +55,8 @@ function crumbs() {
   const { scope } = state;
   const parts: [string, string][] = [["repo", "Whole repository"]];
   const [path, sym] = scope.kind === "repo" ? ["", ""] : scope.label.split(" › ");
-  const segs = path ? path.split("/") : [];
+  const segs = path && scope.kind !== "pattern" ? path.split("/") : [];
+  if (scope.kind === "pattern") parts.push([scope.id, scope.label]);
   segs.forEach((s, i) => parts.push([i === segs.length - 1 && scope.fid !== undefined ? `f${scope.fid}` : `d:${segs.slice(0, i + 1).join("/")}`, s]));
   if (sym) parts.push([scope.id, sym]);
   $("crumbs").replaceChildren(...parts.flatMap(([id, name], i) => [i ? "/" : "", h("button", { title: `Focus on ${name}`, onclick: () => focusOn(id) }, name)]).filter(Boolean));

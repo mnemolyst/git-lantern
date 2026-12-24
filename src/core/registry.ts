@@ -1,12 +1,12 @@
 import { existsSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import type { Lens, Metric, MetricReader, Tool } from "./api.ts";
+import type { Lens, Metric, MetricReader, Pattern, Tool } from "./api.ts";
 import { toolMetrics } from "./tools.ts";
 
 /**
- * Lenses, metrics and tools are found by scanning folders, so adding one means adding
- * a file. Yours can live in ~/.config/git-lantern/{lenses,metrics,tools}. We never
+ * Lenses, metrics, tools and patterns are found by scanning folders, so adding one means adding
+ * a file. Yours can live in ~/.config/git-lantern/{lenses,metrics,tools,patterns}. We never
  * load code or commands from the repository being examined.
  */
 export const userDir = join(process.env.XDG_CONFIG_HOME || join(homedir(), ".config"), "git-lantern");
@@ -29,6 +29,7 @@ export async function loadRegistry() {
   const metrics = await scan<Metric>("metrics");
   const lenses = await scan<Lens>("lenses");
   const tools = await scan<Tool>("tools");
+  const patterns = await scan<Pattern>("patterns");
   for (const t of tools.values()) {
     try {
       if (!t.command?.includes("{files}")) throw new Error('its command needs "{files}"');
@@ -52,5 +53,5 @@ export async function loadRegistry() {
       return nodes.map((n, i) => { const o = old.get(n.id); return Number(now[i] ?? 0) - Number(o ? (m.compute(o, start) ?? 0) : 0); });
     },
   };
-  return { metrics, lenses, tools, reader };
+  return { metrics, lenses, tools, patterns, reader };
 }
