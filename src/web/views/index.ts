@@ -1,4 +1,6 @@
 import type { Shape } from "../../core/api.ts";
+import { branches2d } from "./branches2d.ts";
+import { branches3d } from "./branches3d.ts";
 import { code } from "./code.ts";
 import { graph2d } from "./graph2d.ts";
 import { graph3d } from "./graph3d.ts";
@@ -18,6 +20,7 @@ const views: Record<Shape["shape"], { "2d": Make; "3d"?: Make }> = {
   series: { "2d": series2d, "3d": series3d },
   points: { "2d": points2d, "3d": points3d },
   graph: { "2d": graph2d, "3d": graph3d },
+  branches: { "2d": branches2d, "3d": branches3d },
   table: { "2d": table },
   code: { "2d": code },
   text: { "2d": text },

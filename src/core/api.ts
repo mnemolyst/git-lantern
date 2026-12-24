@@ -143,6 +143,8 @@ export type Shape = { note?: string; job?: Job;
   | { shape: "points"; items: (Item & { x: number; y: number; z: number; size: number })[]; x: Axis; y: Axis; z: Axis; size: Axis; log: boolean }
   | { shape: "graph"; nodes: (Item & { size: number; group: string; /** First line of its tooltip. */ note?: string })[]; /** Links point from source to target. */ directed?: boolean; links: { source: string; target: string; weight: number; label: string }[] }
   | { shape: "table"; columns: { key: string; label: string; type: "text" | "number" | "time" | "spark" }[]; rows: Record<string, any>[] }
+  /** Each node hangs off an earlier one: `parent` is its place in the list, -1 for the root. */
+  | { shape: "branches"; nodes: { parent: number; id?: string; name: string; label: string; kind: string; size: number; note?: string }[]; /** Order of the kinds, for colors. */ kinds: string[] }
   | { shape: "text"; title: string; blocks: { heading?: string; text: string; /** Shown as supporting detail. */ small?: boolean }[]; /** Things it talks about. */ links: { id: string; name: string; note?: string }[] }
   | { shape: "code"; by: string; title: string; start: number; lines: string[]; owners: number[]; commits: Record<number, { sha: string; author: string; time: number; subject: string }>; authors: string[] }
 );

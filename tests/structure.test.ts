@@ -99,3 +99,14 @@ test("says why a message doesn't fit", () => {
   expect(doubt("Add the new cluster bus with failover", [f("a.c", 5000)], names)).toBeNull();
 });
 test("tells fixes from other work", () => { expect(["Fix crash in loader", "fixes #12", "Fix typo in README", "Add prefix option", "Avoid memory leak"].map(soundsLikeFix)).toEqual([true, true, false, false, true]); });
+test("grows a tree from folders down to statements", async () => {
+  const names = (x: any) => x.nodes.map((n: any) => n.name), top = await run("branches");
+  expect(names(top).slice(0, 3)).toEqual([expect.any(String), "include/", "obj.h"]);
+  expect(top.nodes.every((n: any, i: number) => n.parent < i)).toBe(true);
+  expect((await run("branches", "repo", { depth: 1 })).nodes.every((n: any) => n.parent <= 0)).toBe(true);
+  const fn = await run("branches", `f${fid("src/a.c")}:getCmd`);
+  expect(fn.nodes[0]).toMatchObject({ name: "getCmd", kind: "Function", parent: -1 });
+  expect(fn.nodes.find((n: any) => n.name === "make(2)")).toMatchObject({ kind: "Call" });
+  expect(names(fn)).not.toContain("client *c");
+  expect(names(await run("branches", `f${fid("src/a.c")}:getCmd`, { detail: "blocks" }))).toEqual(["getCmd"]);
+});

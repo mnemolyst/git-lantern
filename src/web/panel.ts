@@ -31,7 +31,7 @@ const MAX_IDS = 5000;
 /** The things a shape shows that can be handed on. */
 function idsOf(d: Shape | null): string[] {
   if (!d) return [];
-  const all = d.shape === "tree" || d.shape === "points" ? d.items.map((i) => i.id) : d.shape === "graph" ? d.nodes.map((n) => n.id) : d.shape === "table" ? d.rows.map((r) => r.id as string) : d.shape === "text" ? d.links.map((l) => l.id) : [];
+  const all = d.shape === "tree" || d.shape === "points" ? d.items.map((i) => i.id) : d.shape === "graph" ? d.nodes.map((n) => n.id) : d.shape === "table" ? d.rows.map((r) => r.id as string) : d.shape === "text" ? d.links.map((l) => l.id) : d.shape === "branches" ? d.nodes.map((n) => n.id ?? "") : [];
   return [...new Set(all.filter(Boolean))].slice(0, MAX_IDS);
 }
 

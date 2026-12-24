@@ -263,7 +263,7 @@ export class Asker {
       this.busy.set(provider.id, (this.busy.get(provider.id) ?? 0) + 1);
       this.one(job, c).catch((e) => {
         if (job.stop.signal.aborted) return;
-        job.error = (e as Error).message;
+        job.error = (e as Error).name === "TimeoutError" ? "The model took too long to answer. A smaller one would be quicker." : (e as Error).message;
         job.queue = [];
       }).finally(() => {
         job.asking.delete(c.key);
@@ -279,7 +279,8 @@ export class Asker {
     // Stopped while reading: send nothing.
     if (job.stop.signal.aborted) return;
     // A local model stops at once. A paid request is already spent, so let it finish and keep the answer.
-    const limit = AbortSignal.timeout(180_000), signal = provider.needsConsent ? limit : AbortSignal.any([job.stop.signal, limit]);
+    // Without a graphics card, a few paragraphs can take minutes.
+    const limit = AbortSignal.timeout(provider.needsConsent ? 180_000 : 600_000), signal = provider.needsConsent ? limit : AbortSignal.any([job.stop.signal, limit]);
     const r = q.task === "rebuild" ? await rebuild(provider, name, text, signal) : await provider.ask(name, systemFor(q), text + ending(q), schemaFor(q), signal, roomFor(q));
     this.keep(q, c.key, r, performance.now() - began);
   }

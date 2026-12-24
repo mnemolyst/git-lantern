@@ -19,9 +19,10 @@ const TASKS: Record<string, string> = {
 };
 
 interface Facts { title: string; subject: Subject; task: keyof typeof TASKS; shown: { heading: string; text: string }[]; links: { id: string; name: string; note: string }[] }
+/** Models like to add markdown, asked or not. */
+const plain = (s: string) => s.replace(/\*\*|^#+ /gm, "").replace(/^\s*[-*] /gm, "• ");
 const cut = (s: string, n: number) => (s.length > n ? `${s.slice(0, n)}\n[shortened]` : s);
 const nameOf = (f: Structure, id: string) => { const n = f.names.get(id)!; return n.sym || n.kind === "global" ? `${n.name} (${n.path})` : n.path; };
-/** One line of code as a hint at what a function takes and returns. */
 const many = (n: number, one: string) => `${n.toLocaleString("en")} ${one}${n === 1 ? "" : "s"}`;
 const facts = (title: string, task: string, shown: Facts["shown"], links: Facts["links"]): Facts => {
   const text = cut(`${title}\n\n${shown.map((b) => `${b.heading}:\n${b.text}`).join("\n\n")}`, MAX_CHARS);
@@ -66,21 +67,21 @@ async function gather(ctx: Ctx, fits: Structure, about: string): Promise<Facts |
     const node = nodeOf(scope.fid, state, sym), code = codeSubject(ctx, node), { uses, used } = around(fits, scope.id);
     const list = (l: typeof uses) => l.map(([id, k]) => `${nameOf(fits, id)}: ${describe(k)}`).join("\n");
     const shown = [{ heading: "Uses", text: list(uses) }, { heading: "Used by", text: list(used) }].filter((b) => b.text);
-    const body = cut(await code.text(), 4600), context = cut(shown.map((b) => `${b.heading}:\n${b.text}`).join("\n\n"), MAX_CHARS - body.length), text = `${body}\n\n${context}`;
+    const body = cut(await code.text(), 4600), context = cut(shown.map((b) => `${b.heading}:\n${b.text}`).join("\n\n"), MAX_CHARS - body.length), text = `From the project ${model.name}.\n${body}\n\n${context}`;
     return { title: scope.label, task: "code", shown, links: [...uses, ...used].map(([id, k]) => ({ id, name: fits.names.get(id)!.name, note: describe(k) })), subject: { key: `x:${Bun.hash(text).toString(36)}`, size: text.length, text: async () => text } };
   }
   // A folder, a pattern or everything: what's in it, and what matters most.
   const files = [...new Map(ctx.by("file").nodes().map((n) => [n.fid, n])).values()].filter((n) => !DATA.has(extension(n.label)));
   if (!files.length) return null;
   const base = scope.dir ?? "", rank = importance(fits, new Set(files.map((n) => n.fid)));
-  const main = files.filter((n) => languageOf(n.label) && (scope.kind !== "repo" || !aside(n.label))).sort((a, b) => rank.get(b.fid)! - rank.get(a.fid)!).slice(0, 14);
+  const main = files.filter((n) => languageOf(n.label) && (scope.kind !== "repo" || !aside(n.label))).filter((n) => fits.files.get(n.fid)?.syms.length).sort((a, b) => rank.get(b.fid)! - rank.get(a.fid)!).slice(0, 14);
   const known = (fid: number) => fits.files.get(fid)!.syms.map((y) => ({ y, n: fits.into(`f${fid}:${y.name}`).length })).sort((a, b) => b.n - a.n).slice(0, 5).map((x) => x.y.name).join(", ");
   const dirs = new Map<string, { files: number; lines: number }>();
   for (const n of files) { const rest = n.label.slice(base.length).split("/"), d = rest.length > 1 ? `${rest[0]}/` : "(files directly here)", x = dirs.get(d) ?? { files: 0, lines: 0 }; x.files++; x.lines += n.state.lines; dirs.set(d, x); }
   const readme = files.find((n) => n.label.startsWith(base) && /^readme\b[^/]*$/i.test(n.label.slice(base.length)));
   // Badges, pictures and tags take up room and say nothing.
   const intro = readme ? (await ctx.repo.source(readme.state)).replace(/!?\[!\[[^\n]*|<[^>]+>|!\[[^\]]*\]\([^)]*\)/g, "").replace(/\n{3,}/g, "\n\n").trim() : "";
-  return facts(scope.kind === "repo" ? `The project ${model.name}` : `${scope.kind === "dir" ? "Folder " : ""}${scope.label}`, "place", [
+  return facts(scope.kind === "repo" ? `The project ${model.name}` : `${scope.kind === "dir" ? "Folder " : ""}${scope.label} in the project ${model.name}`, "place", [
     ...(intro ? [{ heading: "Start of its README", text: cut(intro, 1800) }] : []),
     ...(dirs.size > 1 ? [{ heading: "What's in it", text: [...dirs].sort((a, b) => b[1].lines - a[1].lines).slice(0, 15).map(([d, x]) => `${d}: ${many(x.files, "file")}, ${many(x.lines, "line")}`).join("\n") }] : []),
     ...(main.length ? [{ heading: "Files the rest leans on most, with what they define", text: main.map((n) => `${n.label.slice(base.length)}${known(n.fid) ? `: ${known(n.fid)}` : ""}`).join("\n") }] : []),
@@ -120,7 +121,7 @@ export default defineLens({
       shape: "text", title: found.title, job: await jobFor(ctx, question, [found.subject], "explanation", trouble), links: found.links,
       note: answer ? undefined : "A model can put this into words. Until then, here is what it would go by.",
       blocks: [
-        ...(answer ? [{ text: typeof answer.value === "string" ? answer.value : `The model gave no usable answer. ${answer.reason}` }, { text: `Written by ${question.model} from the facts below${found.task === "code" ? " and the code" : ""}. It can be wrong.`, small: true }] : []),
+        ...(answer ? [{ text: typeof answer.value === "string" ? plain(answer.value) : `The model gave no usable answer. ${answer.reason}` }, { text: `Written by ${question.model} from the facts below${found.task === "code" ? " and the code" : ""}. It can be wrong.`, small: true }] : []),
         ...found.shown.map((b) => ({ ...b, small: true })),
       ],
     };

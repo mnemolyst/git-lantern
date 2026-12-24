@@ -80,6 +80,22 @@ export async function parseSymbols(text: string, lang: Language, each?: Visit): 
   return out;
 }
 
+/** Every named piece of the code from line `from` to `to`, outermost first, with how deep it sits. */
+export async function walkSyntax(text: string, lang: Language, from: number, to: number, f: (node: Node, depth: number) => void) {
+  const tree = (await parserFor(lang)).parse(text);
+  if (!tree) return;
+  const cursor = tree.walk();
+  let depth = 0;
+  walk: while (true) {
+    const inside = cursor.startPosition.row < to && cursor.endPosition.row >= from;
+    if (inside && cursor.nodeIsNamed && cursor.startPosition.row >= from && cursor.endPosition.row < to) f(cursor.currentNode, depth);
+    if (inside && cursor.gotoFirstChild()) { depth++; continue; }
+    while (!cursor.gotoNextSibling()) { if (!cursor.gotoParent()) break walk; depth--; }
+  }
+  cursor.delete();
+  tree.delete();
+}
+
 function countParams(n: Node): number {
   let d: Node | null = n;
   while (d && !d.childForFieldName("parameters")) d = d.childForFieldName("declarator");
